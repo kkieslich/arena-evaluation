@@ -55,7 +55,7 @@ Every `EpisodeRecord` of the current episode rewrites `integrity` in `episode_XX
 list of reasons the episode is compromised, empty when it is intact. Reasons accrue during the
 episode, so the yaml holds the latest list.
 
-The same rewrite stores `task_layer`, the name of the task runtime from `EpisodeRecord.task_layer` (empty in recordings made before it, which mean the default runtime and which scenario provenance looks up namespaces in), `modes`, the selection per axis decoded from `EpisodeRecord.modes` (axis to list of mode names), and `params`, the effective params of the selected modes under their full names. Episode files written before `modes` (with `tm_robots`, `tm_obstacles`, `tm_modules`, `robots_params` and `obstacles_params`) are not read by the recorder; the Migration section maps them once.
+The same rewrite stores `task_layer`, the name of the task runtime from `EpisodeRecord.task_layer` (empty in recordings made before it, which mean the default runtime and which scenario provenance looks up namespaces in), `modes`, the selection per axis decoded from `EpisodeRecord.modes` (axis to list of mode names), `params`, the effective params of the selected modes under their full names, and `tasks_json`, the task events of `EpisodeRecord.tasks` (a native record from before the field, and every legacy generation, stores NULL). Episode files written before `modes` (with `tm_robots`, `tm_obstacles`, `tm_modules`, `robots_params` and `obstacles_params`) are not read by the recorder; the Migration section maps them once.
 
 A bag directory `episode_XXX/episode_XXX/` that an earlier recorder left unclosed is kept as
 `episode_XXX/episode_XXX_unclosed_N/` and the episode is recorded as usual.
@@ -103,6 +103,11 @@ world with, which a level-filtered snapshot cannot derive from its own levels.
 Env offsets and other runtime state stay out. Evaluation reads world geometry from there before the
 package worlds. The recorder copies no scenario directories: the edge-case provenance that reads them moves with the metric layer.
 
+### Robot caps snapshot
+
+When the recorder first sees a robot in the `RobotFleet` state, and again when its fleet params change, it resolves the instance's effective caps from the model and the params (`arena_robots.fleet.instance_caps`) and writes the snapshot to
+`<run_dir>/robots/<robot ns, / as _>/caps_snapshot.yaml`: `format: arena-caps/1`, `model`, `request`, `effective`, `provenance` and `hash`. The snapshot hash is checked against the `caps:hash` the runtime put into the fleet params, a mismatch logs a warning and adds `runtime_hash` to the file. A fleet entry without `caps:hash` is recorded without the check, a model that does not resolve logs a warning and has no snapshot. The controller topics (`body.cmd_vel_topic`, `body.odom_topic`) are subscribed from it, and the processing pipeline reads it back into `RobotParams`, see the [storage README](../storage/README.md).
+
 ### Recorded Topics
 
 All topics use simulation time from `/clock`. Messages that arrive before the first `/clock` tick are held and
@@ -149,7 +154,7 @@ and keeps `arena_peds` (rendered, env frame) and `agent_states` (crowd-engine ph
 
 Simulator backends declare further topics on the latched `/{parent_ns}/state/recorded_topics` (`arena_runtime_msgs/RecordedTopics`), the acoustics backend its audio streams and heard-sound events among them. Each row names a topic template (`{tg}` is the task generator node, `{ns}` the robot namespace), a `pkg/msg/Type` string resolved by name, the throttle and default-recording flags, and its subscription QoS (reliable or best effort, transient-local or volatile, a depth where 0 keeps the recorder default of 10, or 100 when latched). Robot-scoped rows are subscribed per robot as robots join, rows published later are picked up when the latched message is republished, and a row whose type does not import is skipped with one warning. Rows with `recorded: false` are recorded only when listed under `optional_topics` in `config/data_recorder_config.yaml`.
 
-`/tf` is written per transform at its `header.stamp`, one `TFMessage` per stamp, so a flush interval never collapses two stamps into one row. `tf_frames` in `config/data_recorder_config.yaml` is an ordered `[regex, ms]` list matched against the child frame that caps frame families; every other `(frame_id, child_frame_id)` pair is capped at the `/tf` rate of `record_rates_hz` (20 Hz by default). By default skeleton bones go out at 5 Hz.
+`/tf` is written per transform at its `header.stamp`, one `TFMessage` per stamp, so a flush interval never collapses two stamps into one row. `tf_frames` in `config/data_recorder_config.yaml` is an ordered `[regex, ms]` list matched against the child frame that caps frame families; every other `(frame_id, child_frame_id)` pair is capped at the `/tf` rate of `record_rates_hz` (20 Hz by default). By default skeleton bones go out at 5 Hz. `/tf` and `/{parent_ns}/humans/tf` arrive serialized: [tf_cdr.py](tf_cdr.py) reads each transform's frames and stamp from the CDR bytes and copies the transforms that pass into the written message, so a skeleton stream of every pedestrian costs no deserialization.
 
 ### Shutdown
 

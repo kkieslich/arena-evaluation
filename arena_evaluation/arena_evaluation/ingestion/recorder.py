@@ -22,17 +22,18 @@ from arena_rclpy_mixins.ROSParamServer import ROSParamServer
 from arena_rclpy_mixins.spin import create_executor, spin_node
 from arena_runtime.env.task_layer import decode_modes
 from arena_runtime_msgs.msg import EpisodeRecord, RecordedTopics, RobotFleet
-from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped, TwistStamped
+from geometry_msgs.msg import PoseWithCovarianceStamped, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.parameter import Parameter
 from rclpy.qos import QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy
 from rclpy.serialization import serialize_message
 from rosgraph_msgs.msg import Clock
-from tf2_msgs.msg import TFMessage
 
 from arena_evaluation.storage.manifest import MetadataWriter
+from arena_evaluation.storage.schemas import caps_snapshot_path
 
+from . import tf_cdr
 from .episode_writer import EpisodeWriter
 from .metadata import IngestionMetadata
 from .topics import DEFAULT_THROTTLE_RATE_HZ, excluded_topics
@@ -189,7 +190,7 @@ _EPISODE_HISTORY_QOS = QoSProfile(
     durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
     depth=20,
 )
-_DESERIALIZED_TOPIC_KEYS = frozenset({"episode_record", "robots_fleet", "tf", "tf_humans", "initialpose"})
+_DESERIALIZED_TOPIC_KEYS = frozenset({"episode_record", "robots_fleet", "initialpose"})
 _ENV_TOPIC_KEYS = frozenset(
     {
         "episode_record",
@@ -339,6 +340,8 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
         self.robot_model = str(handles["robot"].value or "unknown")
         self.current_sim_episode_id: int | None = None
         self.known_robots = set()
+        self._robot_params: dict[str, dict[str, str]] = {}
+        self._robot_snapshots: dict[str, dict[str, Any]] = {}
 
         self.current_episode_id: int | None = None
         self.current_episode_dir: pathlib.Path | None = None
@@ -366,7 +369,8 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
         self.writer_lock = threading.Lock()
         # guards the tf frame-family state against the start_episode service callback group
         self._tf_lock = threading.Lock()
-        self._tf_last_written: dict[tuple[str, str], int] = {}
+        self._tf_last_written: dict[tuple[bytes, bytes], int] = {}
+        self._tf_intervals_ns: dict[bytes, int] = {}
         self.writer: rosbag2_py.SequentialWriter | None = None
         self.topics_metadata: dict[str, rosbag2_py.TopicMetadata] = {}
         self._topic_registry: dict[str, rosbag2_py.TopicMetadata] = {}
@@ -876,6 +880,12 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
         for state in msg.robots:
             robot = state.descriptor
             robot_ns = robot.ns.strip("/")
+            params = {item.key: item.value for item in state.params}
+            if self._robot_params.get(robot_ns) != params:
+                self._robot_params[robot_ns] = params
+                snapshot = self._snapshot_robot_caps(robot_ns, robot.model, params)
+                if snapshot is not None:
+                    self._robot_snapshots[robot_ns] = snapshot
             if robot_ns not in self.known_robots:
                 self._subscribe_new_robot(robot_ns, robot.model, env_namespace)
 
@@ -901,7 +911,7 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
 
         self._subscribe_recorded_rows(robot_ns)
         ns_prefix = f"/{robot_ns}" if robot_ns else ""
-        cmd_vel_topic, odom_topic = self._control_topics(robot_model)
+        cmd_vel_topic, odom_topic = self._control_topics(self._robot_snapshots.get(robot_ns))
         for rel, msg_type, rate_hz in (
             (odom_topic, Odometry, _ODOM_THROTTLE_RATE_HZ),
             (cmd_vel_topic, TwistStamped, DEFAULT_THROTTLE_RATE_HZ),
@@ -935,21 +945,35 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
         except Exception as e:
             self.get_logger().warn(f"Failed to write episode metadata: {e}")
 
-    @staticmethod
-    def _control_topics(model: str) -> tuple[str, str]:
-        """The model's controller-side (cmd_vel_topic, odom_topic), relative to the robot namespace."""
+    def _snapshot_robot_caps(self, robot_ns: str, model: str, params: dict[str, str]) -> dict[str, Any] | None:
+        """Write the effective caps of a robot instance to its caps snapshot file."""
+        from arena_robots.fleet import instance_caps
+
+        runtime_hash = params.get("caps:hash")
+        request = {key: value for key, value in params.items() if key != "caps:hash"}
         try:
-            path = os.path.join(
-                get_package_share_directory("arena_robots"),
-                "robots",
-                model.partition("[")[0],
-                "model_params.yaml",
-            )
-            with open(path) as f:
-                control = (yaml.safe_load(f) or {}).get("control", {})
-        except Exception:
+            snapshot = instance_caps(model.partition("[")[0], request).snapshot()
+        except Exception as e:
+            self._log_warn(f"Robot {robot_ns}: caps of {model} do not resolve from {request}: {e}")
+            return None
+        if runtime_hash is not None and runtime_hash != snapshot["hash"]:
+            self._log_warn(f"Robot {robot_ns}: caps hash {snapshot['hash']} differs from the runtime's {runtime_hash}")
+            snapshot["runtime_hash"] = runtime_hash
+        path = caps_snapshot_path(self.run_dir, robot_ns)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(yaml.safe_dump(snapshot, sort_keys=False))
+        except Exception as e:
+            self._log_error(f"Failed to write the caps snapshot of {robot_ns}: {e}")
+        return snapshot
+
+    @staticmethod
+    def _control_topics(snapshot: dict[str, Any] | None) -> tuple[str, str]:
+        """The (cmd_vel_topic, odom_topic) of a caps snapshot's body, relative to the robot namespace."""
+        body = None if snapshot is None else snapshot["effective"].get("body")
+        if body is None:
             return "", ""
-        return str(control.get("cmd_vel_topic", "")), str(control.get("odom_topic", ""))
+        return str(body["cmd_vel_topic"]), str(body["odom_topic"])
 
     def _create_throttled_callback(self, topic_name: str, *, rate_hz: float = DEFAULT_THROTTLE_RATE_HZ) -> Callable[[object], None]:
         """A callback through the topic's rate gate, overridden by record_rates_hz by exact name."""
@@ -985,40 +1009,44 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
 
         return callback
 
-    def _tf_callback(self, msg: TFMessage) -> None:
+    def _tf_callback(self, raw: bytes) -> None:
         """Write each transform at its header stamp, one TFMessage per stamp, capped per frame pair."""
         if self.current_time is None:
             if self._pre_clock_buffer is not None:
-                self._pre_clock_buffer.append(("/tf", msg))
+                self._pre_clock_buffer.append(("/tf", raw))
             return
-        by_stamp: dict[int, list[TransformStamped]] = {}
+        by_stamp: dict[int, list[tf_cdr.Transform]] = {}
         with self._tf_lock:
-            for transform in msg.transforms:
-                stamp_ns = _stamp_ns(transform.header.stamp)
-                if self._accept_transform(transform, stamp_ns):
-                    by_stamp.setdefault(stamp_ns, []).append(transform)
+            for transform in tf_cdr.transforms(raw):
+                if self._accept_transform(transform):
+                    by_stamp.setdefault(transform.stamp_ns, []).append(transform)
         for stamp_ns in sorted(by_stamp):
-            self._write_to_bag_at("/tf", TFMessage(transforms=by_stamp[stamp_ns]), stamp_ns)
+            self._write_to_bag_at("/tf", tf_cdr.message(raw, by_stamp[stamp_ns]), stamp_ns)
 
-    def _accept_transform(self, transform: TransformStamped, stamp_ns: int) -> bool:
+    def _accept_transform(self, transform: tf_cdr.Transform) -> bool:
         """Whether the transform passes its family interval, its stamp recorded when it does; a family with a negative
         interval is never recorded. Call under _tf_lock."""
-        key = (transform.header.frame_id, transform.child_frame_id)
         interval_ns = self._tf_interval_ns(transform.child_frame_id)
         if interval_ns < 0:
             return False
+        key = (transform.frame_id, transform.child_frame_id)
         last_ns = self._tf_last_written.get(key)
-        if last_ns is not None and stamp_ns - last_ns < interval_ns:
+        if last_ns is not None and transform.stamp_ns - last_ns < interval_ns:
             return False
-        self._tf_last_written[key] = stamp_ns
+        self._tf_last_written[key] = transform.stamp_ns
         return True
 
-    def _tf_interval_ns(self, child_frame_id: str) -> int:
+    def _tf_interval_ns(self, child_frame_id: bytes) -> int:
         """The tf_frames cap of a child frame, the /tf rate when no family pattern matches; negative for a dropped family."""
-        for pattern, ms in self.tf_frames:
-            if pattern.search(child_frame_id):
-                return -1 if float(ms) < 0 else math.ceil(float(ms) * _NS_PER_MILLISECOND)
-        return min_interval_ns(resolve_rate_hz(self.record_rates_hz, "/tf", DEFAULT_THROTTLE_RATE_HZ))
+        interval_ns = self._tf_intervals_ns.get(child_frame_id)
+        if interval_ns is None:
+            child = child_frame_id.decode()
+            interval_ns = next(
+                ((-1 if float(ms) < 0 else math.ceil(float(ms) * _NS_PER_MILLISECOND)) for pattern, ms in self.tf_frames if pattern.search(child)),
+                min_interval_ns(resolve_rate_hz(self.record_rates_hz, "/tf", DEFAULT_THROTTLE_RATE_HZ)),
+            )
+            self._tf_intervals_ns[child_frame_id] = interval_ns
+        return interval_ns
 
     def _log_info(self, msg: str):
         full_msg = f"[DataRecorder] [INFO] {msg}"

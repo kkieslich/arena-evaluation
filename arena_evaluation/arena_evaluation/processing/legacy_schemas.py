@@ -74,6 +74,7 @@ class _EpisodeRecordProto(typing.Protocol):
     obstacles_params: Iterable[object]
     conditions: str
     phases: str
+    tasks: str
     health: Sequence[_ModeProto]
 
 
@@ -134,9 +135,9 @@ _NATIVE_REQUIRED_FIELDS: typing.Final[frozenset[str]] = frozenset(
     }
 )
 #: native fields a newer generation added: a recording from before them (Stage 1, set A, set B) is still native, the
-#: field then reads as absent (health: no entries)
-_NATIVE_OPTIONAL_FIELDS: typing.Final[tuple[str, ...]] = ("health",)
-_NATIVE_EPISODE_FIELDS: typing.Final[frozenset[str]] = _NATIVE_REQUIRED_FIELDS | frozenset(_NATIVE_OPTIONAL_FIELDS)
+#: field then reads as absent (health: no entries; tasks: None)
+_NATIVE_OPTIONAL_FIELDS: typing.Final[frozenset[str]] = frozenset({"health", "tasks"})
+_NATIVE_EPISODE_FIELDS: typing.Final[frozenset[str]] = _NATIVE_REQUIRED_FIELDS | _NATIVE_OPTIONAL_FIELDS
 _LEGACY_REQUIRED_FIELDS: typing.Final[frozenset[str]] = frozenset(
     {
         "episode_id",
@@ -255,6 +256,7 @@ class EpisodeFields:
     human_params_json: str | None
     conditions: str | None
     phases: str | None
+    tasks: str | None
     not_recorded: tuple[str, ...]
     #: how the env ran (`<window>_<measure>` -> seconds or counts), empty when the recording has no health field
     health: tuple[tuple[str, float], ...] = ()
@@ -585,6 +587,7 @@ def _episode_fields(record: object, schema: EpisodeSchema, *, legacy: bool) -> E
         )
         conditions = (str(typed.conditions) or None) if schema.carries("conditions") else None
         phases = (str(typed.phases) or None) if schema.carries("phases") else None
+        tasks = None
         not_recorded = _legacy_not_recorded(schema)
     else:
         modes = {mode.key: mode.value for mode in typed.modes}
@@ -595,6 +598,7 @@ def _episode_fields(record: object, schema: EpisodeSchema, *, legacy: bool) -> E
         params_payload = yaml.dump(params) if params else None
         conditions = str(typed.conditions) or None
         phases = str(typed.phases) or None
+        tasks = (str(typed.tasks) or None) if schema.carries("tasks") else None
         not_recorded = ()
     return EpisodeFields(
         episode_id=int(typed.episode_id),
@@ -615,6 +619,7 @@ def _episode_fields(record: object, schema: EpisodeSchema, *, legacy: bool) -> E
         human_params_json=json.dumps(human) if human else None,
         conditions=conditions,
         phases=phases,
+        tasks=tasks,
         not_recorded=not_recorded,
         health=_health(typed, schema),
     )
