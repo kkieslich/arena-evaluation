@@ -294,9 +294,10 @@ def _transforms(ingest: _Ingest, topic: str, envelope: Envelope[TFMessage]) -> N
         parent, child = transform.header.frame_id, transform.child_frame_id
         if not is_ground_truth(parent, child, ingest._base_frames):
             continue
-        child_env = env_id_in(child)
+        child_env = env_id_in(child) or ingest._environment
         if child_env is None:
-            raise ValueError(f"ground-truth frame {child!r} names no environment")
+            ingest._warn_skipped(f"{topic}:{child}", f"ground-truth frame {child!r} names no environment")
+            continue
         translation, rotation = (
             transform.transform.translation,
             transform.transform.rotation,
@@ -360,7 +361,13 @@ _ROUTES: tuple[tuple[Predicate, Handler], ...] = (
 class _Ingest:
     """Routes decoded messages to their recorders and writes the tables that need the whole recording."""
 
-    def __init__(self, sink: TableSink, *, environment: str | None = None, base_frames: frozenset[str] = LEGACY_BASE_FRAMES) -> None:
+    def __init__(
+        self,
+        sink: TableSink,
+        *,
+        environment: str | None = None,
+        base_frames: frozenset[str] = LEGACY_BASE_FRAMES,
+    ) -> None:
         self._sink = sink
         self._environment = environment
         self._base_frames = base_frames
@@ -450,7 +457,11 @@ def _check_map_frames(
             raise ValueError(f"{env_id}: {table} stamped {unmapped}, offsets {offsets} are only valid for frame map")
 
 
-def align_to_environment(out_dir: pathlib.Path, pedestrian_frames: Mapping[tuple[str, str], frozenset[str]], base_frames: frozenset[str] = LEGACY_BASE_FRAMES) -> None:
+def align_to_environment(
+    out_dir: pathlib.Path,
+    pedestrian_frames: Mapping[tuple[str, str], frozenset[str]],
+    base_frames: frozenset[str] = LEGACY_BASE_FRAMES,
+) -> None:
     """Move the map-frame positions of the stored tables into their environment frame, once, in place."""
     anchors = _env_anchors(_lazy_table(out_dir, "tf"), _lazy_table(out_dir, "tf_static"), base_frames)
     if not anchors:
@@ -605,7 +616,11 @@ def _env_anchors(tf: pl.LazyFrame | None, tf_static: pl.LazyFrame | None, base_f
     return {env_id: [anchor for index, anchor in enumerate(values) if index == 0 or anchor[1:] != values[index - 1][1:]] for env_id, values in anchors.items()}
 
 
-def _anchors_by_env(frame: pl.LazyFrame | None, child_pattern: re.Pattern[str], base_frames: frozenset[str]) -> dict[str, list[Anchor]]:
+def _anchors_by_env(
+    frame: pl.LazyFrame | None,
+    child_pattern: re.Pattern[str],
+    base_frames: frozenset[str],
+) -> dict[str, list[Anchor]]:
     anchors: defaultdict[str, list[Anchor]] = defaultdict(list)
     if frame is None:
         return dict(anchors)

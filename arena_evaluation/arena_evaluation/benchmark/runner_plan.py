@@ -355,12 +355,32 @@ def resolve_planner_identity(contestant: Contestant) -> tuple[str, str]:
     return split_planner_name(contestant.name)
 
 
+_NAV2_LOCAL_PLANNER_ALIASES: dict[str, str] = {
+    "cohan": "hateb",
+}
+
+
+def _nav2_config_roots(primary_share: pathlib.Path) -> list[pathlib.Path]:
+    """Nav2 config roots searched at launch time: arena_robots primary config/nav2 plus arena_bringup fallback dirs."""
+    roots = [primary_share]
+    try:
+        bringup_share = pathlib.Path(get_package_share_directory("arena_bringup"))
+        for sub in ("configs", "config"):
+            cand = bringup_share / sub / "nav2"
+            if cand.is_dir() and cand not in roots:
+                roots.append(cand)
+    except PackageNotFoundError:
+        pass
+    return roots
+
+
 def _preflight_contest(contest: Contest) -> list[str]:
-    """Check nav2 contestants reference a local_planner/inter_planner that actually exists."""
+    """Check nav2 contestants reference a local_planner/inter_planner that actually exists (honoring launch aliases like cohan -> hateb)."""
     try:
         share = pathlib.Path(get_package_share_directory("arena_robots")) / "config" / "nav2"
     except PackageNotFoundError:
         return ["arena_robots is not installed, cannot validate nav2 contestants"]
+    roots = _nav2_config_roots(share)
     checks = (
         ("local_planner", "controllers", "controller_config.yaml"),
         ("inter_planner", "interplanners", "interplanner_config.yaml"),
@@ -374,10 +394,17 @@ def _preflight_contest(contest: Contest) -> list[str]:
             value = mobile.get(key)
             if not value or (key == "inter_planner" and value == "none"):
                 continue
-            path = share / subdir / value / filename
-            if not path.is_file():
-                available = sorted(entry.name for entry in (share / subdir).iterdir() if entry.is_dir())
-                problems.append(f"{contestant.name}: {key} {value!r} has no {path} (available: {available})")
+            resolved_name = _NAV2_LOCAL_PLANNER_ALIASES.get(str(value), str(value)) if key == "local_planner" else str(value)
+            if any((root / subdir / resolved_name / filename).is_file() for root in roots):
+                continue
+            path = share / subdir / resolved_name / filename
+            available_set = {entry.name for root in roots if (root / subdir).is_dir() for entry in (root / subdir).iterdir() if entry.is_dir() and (entry / filename).is_file()}
+            if key == "local_planner":
+                for alias, target in _NAV2_LOCAL_PLANNER_ALIASES.items():
+                    if target in available_set:
+                        available_set.add(alias)
+            available = sorted(available_set)
+            problems.append(f"{contestant.name}: {key} {value!r} has no {path} (available: {available})")
     return problems
 
 
@@ -428,7 +455,12 @@ def robot_has_depth_camera(robot: str) -> bool:
                 sensors = view.effective_sensors(request.parts, frames=request.frames or None)
                 if any(sensor.type == SensorType.DEPTH for sensor in sensors):
                     return True
-        except (RuntimeError, ValueError, FileNotFoundError, arena_assembly.AssemblyError):
+        except (
+            RuntimeError,
+            ValueError,
+            FileNotFoundError,
+            arena_assembly.AssemblyError,
+        ):
             continue
     return False
 

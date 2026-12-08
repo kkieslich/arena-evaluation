@@ -106,7 +106,8 @@ def _episode_row(
 ) -> dict[str, typing.Any]:
     lifecycle = _frame(bundle.episode_lifecycle)
     peds = _first_frame(bundle, bundle.pedestrian_agent_states, bundle.pedestrian_arena_peds)
-    seed, duration_s = _seed_and_duration(lifecycle)
+    pose_frame = _first_frame(bundle, bundle.robot_tracks, bundle.robot_odom)
+    seed, duration_s = _seed_and_duration(lifecycle, pose_frame=pose_frame)
     return {
         "run_id": run_id,
         "episode_id": episode_id,
@@ -213,7 +214,12 @@ def _pedestrian_rows(run_id: str, episode_id: int, env_id: str, bundle: TopicBun
     fields = _PEDESTRIAN_FIELDS if agent_states is not None else _PEDESTRIAN_CORE_FIELDS
     first_values = [pl.col(source).drop_nulls().first().alias(dimension) for dimension, source in fields.items()]
     rows = frame.sort("t_ns").group_by("ped_id", maintain_order=True).agg(first_values)
-    return _stamped(rows.with_columns(track_key=_track_keys(rows, _first_frame(bundle, bundle.pedestrian_agent_meta))), run_id, episode_id, env_id)
+    return _stamped(
+        rows.with_columns(track_key=_track_keys(rows, _first_frame(bundle, bundle.pedestrian_agent_meta))),
+        run_id,
+        episode_id,
+        env_id,
+    )
 
 
 _ENV_PREFIX = r"^/?env_\d+/"
@@ -241,8 +247,10 @@ def _stamped(frame: pl.DataFrame, run_id: str, episode_id: int, env_id: str) -> 
 
 def _seed_and_duration(
     lifecycle: pl.DataFrame | None,
+    pose_frame: pl.DataFrame | None = None,
 ) -> tuple[int | None, float | None]:
-    """The seed of the records the episode ran under and its window from its first start stamp to its last lifecycle stamp."""
+    """The seed of the records the episode ran under and its window from its first start stamp to its last lifecycle
+    stamp (falling back to the last recorded robot pose stamp when a timeout closes the bag before the terminal record)."""
     if lifecycle is None or lifecycle.height == 0:
         return None, None
     running = lifecycle.filter(pl.col("outcome_state") == _RECORD_RUNNING)
@@ -257,6 +265,10 @@ def _seed_and_duration(
         return seed, None
     start_ns = int(start_val)
     end_ns = int(end_val)
+    if end_ns <= start_ns and pose_frame is not None and pose_frame.height > 0 and "t_ns" in pose_frame.columns:
+        pose_max = pose_frame.get_column("t_ns").max()
+        if isinstance(pose_max, (int, float)):
+            end_ns = max(end_ns, int(pose_max))
     return seed, (end_ns - start_ns) / _NS_PER_SECOND if end_ns > start_ns else None
 
 
