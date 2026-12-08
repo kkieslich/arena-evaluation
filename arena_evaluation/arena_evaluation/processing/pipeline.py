@@ -31,7 +31,10 @@ from arena_evaluation.processing.metrics.common.alignment import (
     asof_join,
 )
 from arena_evaluation.processing.metrics.dictionary import metric_dictionary
-from arena_evaluation.processing.metrics.registry import load_metric_definitions, select_calculators
+from arena_evaluation.processing.metrics.registry import (
+    load_metric_definitions,
+    select_calculators,
+)
 from arena_evaluation.processing.metrics.social.interaction_common import (
     PEDESTRIAN_AGENT_STATES_TOPIC,
     PEDESTRIAN_ARENA_PEDS_TOPIC,
@@ -71,7 +74,16 @@ _log = logging.getLogger(__name__)
 _EpisodeStatus = MutableMapping[int, tuple[str, str, str, int, int, float]]
 
 # Frames shared across robots or scoped to the whole episode, never per-robot sample data.
-_SHARED_FRAMES = frozenset({"tf", "tf_static", "world_semantics", "episode_lifecycle", "episode_integrity", "episode_health"})
+_SHARED_FRAMES = frozenset(
+    {
+        "tf",
+        "tf_static",
+        "world_semantics",
+        "episode_lifecycle",
+        "episode_integrity",
+        "episode_health",
+    }
+)
 KEPT_EMPTY_TABLES = ("robot_collision_contacts", "pedestrian_gestures")
 _UNCLIPPED_TABLES = frozenset({"robot_hearing_search_state"})
 
@@ -679,7 +691,10 @@ def _stage_budget(episode_dir: pathlib.Path, data_root: pathlib.Path, metadata: 
         return None
     try:
         steps = yaml.safe_load(manifest_path.read_text()).get("steps") or []
-        stage = next((step["stage"] for step in steps if step["stage"]["name"] == metadata.stage), None)
+        stage = next(
+            (step["stage"] for step in steps if step["stage"]["name"] == metadata.stage),
+            None,
+        )
         if stage is None:
             return None
         if metadata.reference_type == "unhindered_peds" and stage.get("timeout_peds") is not None:
@@ -709,12 +724,54 @@ def _write_paired_pedestrians(benchmark_dir: pathlib.Path) -> None:
 
     table = write_paired_table(benchmark_dir)
     if len(table):
-        print(f"Paired pedestrian measures of {len(table)} runs against their stage's run without robots -> {benchmark_dir / PAIRED_FILE}", flush=True)
+        print(
+            f"Paired pedestrian measures of {len(table)} runs against their stage's run without robots -> {benchmark_dir / PAIRED_FILE}",
+            flush=True,
+        )
 
 
 def _failed_evaluation(ep: EpisodeDescriptor, error: Exception) -> EpisodeEvaluation:
-    """The evaluation row of an episode whose metrics could not be computed."""
-    return _status_evaluation(ep, pathlib.Path(ep.episode_dir), None, "", "error", repr(error))
+    """The evaluation row of an episode whose metrics could not be computed; when topics were already extracted into
+    dim_episodes, emits invalid unaligned fact_episodes rows for each robot so benchmark coverage stays consistent."""
+    episode_dir = pathlib.Path(ep.episode_dir)
+    yaml_path = episode_dir / f"{episode_dir.name}.yaml"
+    if not yaml_path.exists():
+        yaml_path = episode_dir / "metadata.yaml"
+    try:
+        metadata = MetadataWriter.read(yaml_path) if yaml_path.exists() else None
+    except Exception:
+        metadata = None
+    topics_dir = episode_dir / "topics"
+    if TopicParquetStore.is_current(topics_dir):
+        try:
+            bundles = load_bundles(topics_dir)
+        except Exception:
+            bundles = {}
+        if bundles:
+            rows = [
+                _status_row(
+                    ep,
+                    metadata,
+                    robot_id,
+                    "error",
+                    repr(error),
+                    bundle.episode_lifecycle,
+                    bundle.episode_integrity,
+                )
+                for robot_id, bundle in bundles.items()
+            ]
+            facts = [
+                _unaligned_facts(
+                    ep,
+                    metadata,
+                    robot_id,
+                    bundle.episode_lifecycle,
+                    bundle.episode_integrity,
+                )
+                for robot_id, bundle in bundles.items()
+            ]
+            return _finish_evaluation(episode_dir, ep.episode_id, rows, facts)
+    return _status_evaluation(ep, episode_dir, metadata, _metadata_robot(metadata), "error", repr(error))
 
 
 def _finish_evaluation(
@@ -755,7 +812,13 @@ def _status_evaluation(
     )
 
 
-def _unaligned_facts(ep: EpisodeDescriptor, metadata: RunMetadata | None, robot: str, record: pl.DataFrame | pl.LazyFrame | None, flags: pl.DataFrame | pl.LazyFrame | None = None) -> ScopedFactTables:
+def _unaligned_facts(
+    ep: EpisodeDescriptor,
+    metadata: RunMetadata | None,
+    robot: str,
+    record: pl.DataFrame | pl.LazyFrame | None,
+    flags: pl.DataFrame | pl.LazyFrame | None = None,
+) -> ScopedFactTables:
     """The invalid fact row of an episode whose robot left no trajectory to evaluate."""
     from arena_evaluation.processing.scoped_evaluator import unaligned_episode_facts
 
@@ -913,7 +976,11 @@ class ProcessingPipeline:
         with _phase_context(self.profiler, "extract"):
             if topics_dir.exists():
                 shutil.rmtree(topics_dir)
-            bundles = MCAPReader(mcap_path).read(topics_dir)
+            try:
+                bundles = MCAPReader(mcap_path).read(topics_dir)
+            except BaseException:
+                shutil.rmtree(topics_dir, ignore_errors=True)
+                raise
             TopicParquetStore.mark_complete(topics_dir)
             return bundles
 
@@ -978,7 +1045,13 @@ class ProcessingPipeline:
                     bundle.episode_lifecycle,
                     bundle.episode_integrity,
                 ),
-                _unaligned_facts(ep, metadata, robot_name, bundle.episode_lifecycle, bundle.episode_integrity),
+                _unaligned_facts(
+                    ep,
+                    metadata,
+                    robot_name,
+                    bundle.episode_lifecycle,
+                    bundle.episode_integrity,
+                ),
                 None,
             )
 
@@ -1178,10 +1251,11 @@ class ProcessingPipeline:
     @staticmethod
     def publish_evaluation(evaluation: EpisodeEvaluation, calculators: frozenset[str] | None = None) -> None:
         """Write one evaluation's fact tables, then stamp its metrics directory as complete for `calculators` (None:
-        every calculator), so a later process that selects more evaluates the episode again."""
+        every calculator) unless an unhandled evaluation error occurred."""
         if evaluation.facts is not None:
             write_fact_tables(evaluation.facts, evaluation.metrics_dir)
-        write_episode_stamp(evaluation.metrics_dir, calculators)
+        if evaluation.facts is not None or not any(row.get("status") == "error" for row in evaluation.rows):
+            write_episode_stamp(evaluation.metrics_dir, calculators)
 
     def extract_benchmark(self, benchmark_id: str, force_extract: bool = False) -> None:
         """Extract all episodes of a benchmark, then write its dimensions once."""
@@ -1206,8 +1280,8 @@ class ProcessingPipeline:
         for ep in episodes:
             episode_dir = pathlib.Path(ep.episode_dir)
             topics = episode_dir / "topics"
-            if not topics.is_dir():
-                _log.warning(f"episode_{ep.episode_id:03d}: no extracted topics, so its dimension rows are missing")
+            if not TopicParquetStore.is_current(topics):
+                _log.warning(f"episode_{ep.episode_id:03d}: no complete extracted topics, so its dimension rows are missing")
                 continue
             metadata = MetadataWriter.read(episode_dir / f"{episode_dir.name}.yaml")
             bundles = load_bundles(topics)
@@ -1291,7 +1365,10 @@ class ProcessingPipeline:
         with _phase_context(self.profiler, "flow"):
             flowed = write_flow_tables(benchmark_dir)
         if len(flowed.runs):
-            print(f"Phase 3: flow change of {len(flowed.runs)} flowedit suite runs against their base worlds", flush=True)
+            print(
+                f"Phase 3: flow change of {len(flowed.runs)} flowedit suite runs against their base worlds",
+                flush=True,
+            )
         _write_paired_pedestrians(benchmark_dir)
         print(f"Done. {len(episodes)} episodes -> {benchmark_dir}")
         return benchmark_dir

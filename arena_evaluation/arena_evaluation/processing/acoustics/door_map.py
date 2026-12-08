@@ -76,6 +76,19 @@ def _world_candidates(map_name: str, run_dir: pathlib.Path | str | None = None) 
     if run_dir is not None:
         candidates.append(("run directory", pathlib.Path(run_dir) / "worlds" / map_name))
 
+    if world_path_env := os.environ.get("ARENA_WORLD_PATH"):
+        for raw_dir in world_path_env.split(os.pathsep):
+            if raw_dir.strip():
+                candidates.append(("ARENA_WORLD_PATH", pathlib.Path(raw_dir.strip()) / map_name))
+
+    if imported_dir := os.environ.get("ARENA_ASSETS_DIR_IMPORTED"):
+        candidates.append(
+            (
+                "ARENA_ASSETS_DIR_IMPORTED",
+                pathlib.Path(imported_dir) / "worlds" / map_name,
+            )
+        )
+
     try:
         installed = installed_world_dir(map_name)
         candidates.append(("installed package", installed))

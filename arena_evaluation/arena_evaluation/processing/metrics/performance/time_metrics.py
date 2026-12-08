@@ -61,17 +61,45 @@ class TimeMetricsCalculator(BaseMetricCalculator):
     PRIMARY_OUTPUTS = ["time_to_goal", "idling_time"]
 
     def _time_to_goal(self, episode: AlignedEpisodeBundle, start_ns: int) -> tuple[float | None, str | None]:
-        """Seconds from the episode start to the first goal arrival; with the reason when there is none."""
-        if len(episode.goal_pos) < 2:
-            return None, "reference_missing"
+        """Seconds from the episode start to mission goal arrival (visiting recorded phase map_poses sequentially when
+        multi-leg / loop phases are present so round-trip shuttle tasks returning to start do not trigger at t=0)."""
+        raw_poses = (episode.phases or {}).get("map_poses") or []
+        raw_phases = (episode.phases or {}).get("phases") or []
+        waypoints: list[tuple[float, float, float]] = []
+        for idx, pose in enumerate(raw_poses):
+            if isinstance(pose, (list, tuple)) and len(pose) >= 2 and pose[0] is not None and pose[1] is not None:
+                tol = GOAL_TOLERANCE_M
+                if idx < len(raw_phases) and isinstance(raw_phases[idx], dict) and raw_phases[idx].get("tolerance_radius") is not None:
+                    tol = float(raw_phases[idx]["tolerance_radius"])
+                waypoints.append((float(pose[0]), float(pose[1]), tol))
+
+        if len(waypoints) < 2:
+            if len(episode.goal_pos) < 2:
+                return None, "reference_missing"
+            waypoints = [
+                (
+                    float(episode.goal_pos[0]),
+                    float(episode.goal_pos[1]),
+                    GOAL_TOLERANCE_M,
+                )
+            ]
+
         track = self.resolve_robot_frame(episode)
         if track is None:
             return None, "topic_missing:robot_tracks"
-        distance_sq = (track["x"] - float(episode.goal_pos[0])) ** 2 + (track["y"] - float(episode.goal_pos[1])) ** 2
-        arrivals = (distance_sq <= GOAL_TOLERANCE_M**2).arg_true()
-        if len(arrivals) == 0:
-            return None, "no_samples"
-        return float(track["t_ns"][int(arrivals[0])] - start_ns) / NANOSECONDS_PER_SECOND, None
+        xs = track["x"].to_numpy()
+        ys = track["y"].to_numpy()
+        ts = track["t_ns"].to_numpy()
+        cursor = 0
+        arrival_idx = 0
+        for gx, gy, tol in waypoints:
+            rem_sq = (xs[cursor:] - gx) ** 2 + (ys[cursor:] - gy) ** 2
+            hits = np.flatnonzero(rem_sq <= tol * tol)
+            if len(hits) == 0:
+                return None, "no_samples"
+            arrival_idx = cursor + int(hits[0])
+            cursor = arrival_idx
+        return float(ts[arrival_idx] - start_ns) / NANOSECONDS_PER_SECOND, None
 
     def calculate(self, episode: AlignedEpisodeBundle, prior_results: dict[str, typing.Any]) -> dict[str, typing.Any]:
         del prior_results
