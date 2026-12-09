@@ -988,9 +988,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--data-root",
+        "--root",
+        dest="data_root",
         default=None,
         metavar="PATH",
-        help="benchmarks root to serve (default $ARENA_DATA_DIR/benchmarks)",
+        help="benchmarks root holding <run_id>/ directories directly (default $ARENA_BENCHMARKS_ROOT, else $ARENA_DATA_DIR/benchmarks)",
     )
     parser.add_argument(
         "--run-id",
@@ -1022,7 +1024,7 @@ def serve_args(args: argparse.Namespace) -> int:
     return serve(
         args.host,
         args.port,
-        pathlib.Path(args.data_root) if args.data_root else benchmarks_root(),
+        benchmarks_root(args.data_root),
         args.run_id,
         args.exit_with,
         runtime=args.runtime,

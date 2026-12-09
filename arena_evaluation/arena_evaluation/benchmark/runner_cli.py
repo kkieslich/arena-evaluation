@@ -160,6 +160,8 @@ def build_parser(default_host: str, default_port: int) -> argparse.ArgumentParse
 def data_root(share: pathlib.Path, override: str | None) -> pathlib.Path:
     if override:
         root, source = pathlib.Path(override), "--data-root"
+    elif explicit := os.environ.get("ARENA_BENCHMARKS_ROOT"):
+        root, source = pathlib.Path(explicit), "ARENA_BENCHMARKS_ROOT"
     elif configured := os.environ.get("ARENA_DATA_DIR"):
         root, source = pathlib.Path(configured) / "benchmarks", "ARENA_DATA_DIR"
     else:

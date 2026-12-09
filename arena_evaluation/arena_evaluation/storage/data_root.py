@@ -14,15 +14,22 @@ _log = logging.getLogger(__name__)
 _MANIFEST_NAME = "manifest.yaml"
 _CREATED_AT_KEY = "created_at"
 _DATA_DIR_VARIABLE = "ARENA_DATA_DIR"
+_BENCHMARKS_ROOT_VARIABLE = "ARENA_BENCHMARKS_ROOT"
 _PACKAGE_NAME = "arena_evaluation"
 
 
 def benchmarks_root(
+    root: pathlib.Path | str | None = None,
     *,
     environ: Mapping[str, str] = os.environ,
     share_directory: Callable[[str], str] = get_package_share_directory,
 ) -> pathlib.Path:
-    """``$ARENA_DATA_DIR/benchmarks``, or the package data folder when the variable is unset or empty."""
+    """Explicit ``root`` or ``$ARENA_BENCHMARKS_ROOT`` directly, else ``$ARENA_DATA_DIR/benchmarks``, else package ``data``."""
+    if root:
+        return pathlib.Path(root)
+    explicit = environ.get(_BENCHMARKS_ROOT_VARIABLE)
+    if explicit:
+        return pathlib.Path(explicit)
     data_dir = environ.get(_DATA_DIR_VARIABLE)
     if data_dir:
         return pathlib.Path(data_dir) / "benchmarks"
