@@ -524,11 +524,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._serve_get_or_head(head_only=True)
 
     def do_OPTIONS(self) -> None:
+        from .rerun_proxy import match_root_grpc_parts
+
         target = urllib.parse.urlsplit(self.path)
         parts = [urllib.parse.unquote(part) for part in target.path.split("/") if part]
         try:
             if len(parts) >= 5 and parts[:3] == ["api", "rerun", "live"]:
                 self._rerun_live(target, parts[3:])
+            elif (grpc_parts := match_root_grpc_parts(parts)) is not None:
+                self._rerun_root_proxy(target, grpc_parts)
             else:
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
@@ -564,7 +568,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             elif parts[:2] == ["api", "runtime"]:
                 self._runtime_get(parts[2:], query, head_only=head_only)
             else:
-                self._json({"error": f"no endpoint {target.path}"}, 404, head_only=head_only)
+                from .rerun_proxy import match_root_grpc_parts
+
+                if (grpc_parts := match_root_grpc_parts(parts)) is not None:
+                    self._rerun_root_proxy(target, grpc_parts)
+                else:
+                    self._json({"error": f"no endpoint {target.path}"}, 404, head_only=head_only)
         except ControlError as exc:
             self._json({"error": exc.message, "hint": exc.hint}, exc.status, head_only=head_only)
         except RunNotFoundError as exc:
@@ -575,11 +584,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             pass
 
     def do_POST(self) -> None:
+        from .rerun_proxy import match_root_grpc_parts
+
         target = urllib.parse.urlsplit(self.path)
         parts = [urllib.parse.unquote(part) for part in target.path.split("/") if part]
         try:
             if len(parts) >= 5 and parts[:3] == ["api", "rerun", "live"]:
                 self._rerun_live(target, parts[3:])
+                return
+            if (grpc_parts := match_root_grpc_parts(parts)) is not None:
+                self._rerun_root_proxy(target, grpc_parts)
                 return
             if self.headers.get(CONTROL_HEADER) != "1":
                 raise ControlError(
@@ -667,7 +681,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         try:
-            proxy_viewer_asset(self, subparts, head_only=head_only)
+            proxy_viewer_asset(self, subparts, query=target.query, head_only=head_only)
         except ControlError as exc:
             accept = self.headers.get("Accept") or ""
             if "text/html" in accept and subparts in ([], ["index.html"]):
@@ -686,6 +700,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if target.query:
             stripped = f"{stripped}?{target.query}"
         relay_live_grpc(self, domain_id, env_id, stripped, self.dashboard.stopping)
+
+    def _rerun_root_proxy(self, target: urllib.parse.SplitResult, grpc_parts: list[str]) -> None:
+        from .rerun_proxy import relay_live_grpc, resolve_live_route
+
+        domain_id, env_id = resolve_live_route(
+            target.query,
+            referer=self.headers.get("Referer"),
+            cookie=self.headers.get("Cookie"),
+        )
+        upstream_path = "/" + "/".join(grpc_parts)
+        relay_live_grpc(self, domain_id, env_id, upstream_path, self.dashboard.stopping)
 
     def _report_file(self, run_dir: pathlib.Path, subparts: list[str], *, head_only: bool) -> None:
         from .rerun_proxy import guess_content_type, stream_file_with_range

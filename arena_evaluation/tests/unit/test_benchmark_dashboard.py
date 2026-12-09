@@ -811,6 +811,13 @@ def test_rerun_viewer_static_proxy_and_missing_sdk_409(
             redir_q.read()
             assert redir_q.status == 307
             assert redir_q.getheader("Location") == "viewer/?url=test"
+
+            conn.request("GET", "/api/rerun/viewer/?url=test&domain_id=7&env_id=3")
+            live_idx = conn.getresponse()
+            live_idx.read()
+            assert live_idx.status == 200
+            set_cookie = live_idx.getheader("Set-Cookie") or ""
+            assert "arena_rerun_live=7:3" in set_cookie
         finally:
             conn.close()
 
@@ -852,34 +859,40 @@ def test_live_view_start_stop_and_ssrf_safe_grpc_web_streaming_relay(
     received: dict[str, object] = {}
 
     def _grpc_upstream(listener: socket.socket) -> None:
-        conn_sock, _ = listener.accept()
-        with conn_sock:
-            raw = b""
-            while b"\r\n\r\n" not in raw:
-                chunk = conn_sock.recv(4096)
-                if not chunk:
-                    return
-                raw += chunk
-            head_bytes, rest = raw.split(b"\r\n\r\n", 1)
-            lines = head_bytes.decode("latin-1").split("\r\n")
-            received["request_line"] = lines[0]
-            hdrs = {k.lower(): v for line in lines[1:] if ": " in line for k, v in [line.split(": ", 1)]}
-            body_len = int(hdrs.get("content-length", "0"))
-            while len(rest) < body_len:
-                more = conn_sock.recv(4096)
-                if not more:
-                    break
-                rest += more
-            received["content_type"] = hdrs.get("content-type")
-            received["body"] = rest[:body_len]
+        while True:
+            try:
+                conn_sock, _ = listener.accept()
+            except OSError:
+                return
+            with conn_sock:
+                raw = b""
+                while b"\r\n\r\n" not in raw:
+                    chunk = conn_sock.recv(4096)
+                    if not chunk:
+                        break
+                    raw += chunk
+                if b"\r\n\r\n" not in raw:
+                    continue
+                head_bytes, rest = raw.split(b"\r\n\r\n", 1)
+                lines = head_bytes.decode("latin-1").split("\r\n")
+                received["request_line"] = lines[0]
+                hdrs = {k.lower(): v for line in lines[1:] if ": " in line for k, v in [line.split(": ", 1)]}
+                body_len = int(hdrs.get("content-length", "0"))
+                while len(rest) < body_len:
+                    more = conn_sock.recv(4096)
+                    if not more:
+                        break
+                    rest += more
+                received["content_type"] = hdrs.get("content-type")
+                received["body"] = rest[:body_len]
 
-            conn_sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/grpc-web+proto\r\nTransfer-Encoding: chunked\r\n\r\n")
-            frame1 = b"\x00\x00\x00\x00\x05hello"
-            trailer = b"\x80\x00\x00\x00\x0fgrpc-status: 0\r\n"
-            for frame in (frame1, trailer):
-                conn_sock.sendall(f"{len(frame):x}\r\n".encode("ascii") + frame + b"\r\n")
-                time.sleep(0.02)
-            conn_sock.sendall(b"0\r\n\r\n")
+                conn_sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/grpc-web+proto\r\nTransfer-Encoding: chunked\r\n\r\n")
+                frame1 = b"\x00\x00\x00\x00\x05hello"
+                trailer = b"\x80\x00\x00\x00\x0fgrpc-status: 0\r\n"
+                for frame in (frame1, trailer):
+                    conn_sock.sendall(f"{len(frame):x}\r\n".encode("ascii") + frame + b"\r\n")
+                    time.sleep(0.01)
+                conn_sock.sendall(b"0\r\n\r\n")
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -930,8 +943,9 @@ def test_live_view_start_stop_and_ssrf_safe_grpc_web_streaming_relay(
             "env_id": 3,
             "grpc_port": upstream_grpc_port,
             "web_port": 19090,
-            "proxy_path": "/api/rerun/live/7/3/proxy",
-            "viewer_path": "/api/rerun/viewer/",
+            "proxy_path": "/proxy",
+            "live_path": "/api/rerun/live/7/3/proxy",
+            "viewer_path": "/api/rerun/viewer/?domain_id=7&env_id=3",
         }
 
         grpc_req = urllib.request.Request(
@@ -948,6 +962,41 @@ def test_live_view_start_stop_and_ssrf_safe_grpc_web_streaming_relay(
         assert received["request_line"] == "POST /rerun.sdk_comms.v1alpha1.MessageProxyService/ReadMessages HTTP/1.1"
         assert received["content_type"] == "application/grpc-web+proto"
         assert received["body"] == b"\x00\x00\x00\x00\x02\x08\x01"
+
+        root_url = f"http://127.0.0.1:{server.server_address[1]}/rerun.sdk_comms.v1alpha1.MessageProxyService/ReadMessages"
+        missing_route_req = urllib.request.Request(
+            root_url,
+            data=b"\x00\x00\x00\x00\x00",
+            headers={"Content-Type": "application/grpc-web+proto", "X-Grpc-Web": "1"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as missing_exc:
+            urllib.request.urlopen(missing_route_req, timeout=5)
+        assert missing_exc.value.code == 400
+
+        for route_headers in (
+            {
+                "Content-Type": "application/grpc-web+proto",
+                "X-Grpc-Web": "1",
+                "Referer": f"http://127.0.0.1:{server.server_address[1]}/api/rerun/viewer/?url=rerun%2Bhttp%3A%2F%2Flocalhost%2Fproxy&domain_id=7&env_id=3",
+            },
+            {
+                "Content-Type": "application/grpc-web+proto",
+                "X-Grpc-Web": "1",
+                "Cookie": "other=1; arena_rerun_live=7:3",
+            },
+        ):
+            received.clear()
+            routed_req = urllib.request.Request(
+                root_url,
+                data=b"\x00\x00\x00\x00\x00",
+                headers=route_headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(routed_req, timeout=5) as resp:
+                assert resp.status == 200
+                assert resp.read() == b"\x00\x00\x00\x00\x05hello\x80\x00\x00\x00\x0fgrpc-status: 0\r\n"
+            assert received["request_line"] == "POST /rerun.sdk_comms.v1alpha1.MessageProxyService/ReadMessages HTTP/1.1"
 
         stop_code, stopped = _post_json(
             server,
