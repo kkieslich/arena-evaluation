@@ -105,9 +105,9 @@ def _actions() -> dict[str, _Action]:
                 start,
                 "env",
                 {"web_port": 0, "grpc_port": 0},
-                hidden=("memory_limit", "max_rate_hz"),
+                hidden=("memory_limit", "max_rate_hz", "domain_id", "ns"),
             ),
-            "view_stop": _Action(stop, "env"),
+            "view_stop": _Action(stop, "env", hidden=("domain_id",)),
         }
     return {
         "spawn": _Action(
