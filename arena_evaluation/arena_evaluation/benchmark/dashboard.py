@@ -660,7 +660,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         from .rerun_proxy import proxy_viewer_asset, viewer_error_html
 
         if not subparts and not target.path.endswith("/"):
-            location = f"{target.path}/" + (f"?{target.query}" if target.query else "")
+            location = "viewer/" + (f"?{target.query}" if target.query else "")
             self.send_response(307)
             self.send_header("Location", location)
             self.send_header("Content-Length", "0")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import http.client
 import json
 import logging
 import os
@@ -797,6 +798,22 @@ def test_rerun_viewer_static_proxy_and_missing_sdk_409(
     t.start()
     try:
         monkeypatch.setattr(rerun_proxy, "_VIEWER_PORT", stub_srv.server_address[1])
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        try:
+            conn.request("GET", "/api/rerun/viewer")
+            redir_bare = conn.getresponse()
+            redir_bare.read()
+            assert redir_bare.status == 307
+            assert redir_bare.getheader("Location") == "viewer/"
+
+            conn.request("GET", "/api/rerun/viewer?url=test")
+            redir_q = conn.getresponse()
+            redir_q.read()
+            assert redir_q.status == 307
+            assert redir_q.getheader("Location") == "viewer/?url=test"
+        finally:
+            conn.close()
+
         code, index_html = _get(server, "/api/rerun/viewer?url=test")
         assert code == 200
         assert b"re_viewer.js" in index_html
