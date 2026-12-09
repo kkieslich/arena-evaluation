@@ -515,3 +515,59 @@ def test_noexit_shutdown_leaves_the_runtime_running(tmp_path: pathlib.Path):
         return alive, runner._sim_dead.is_set(), runner._arena_watch
 
     assert _drive(tmp_path, body, noexit=True) == (True, False, None)
+
+
+def test_await_episode_result_ignores_queued_records_during_long_world_reset(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import arena_evaluation.benchmark.runner_impl as runner_impl
+
+    monkeypatch.setattr(runner_impl, "_RESULT_GRACE_S", 0.05)
+
+    class _FakeActionClient:
+        def __init__(self, future: asyncio.Future[RunEpisode.Impl.GetResultService.Response]) -> None:
+            self._future = future
+
+        async def await_result(self, _goal_handle: object) -> RunEpisode.Impl.GetResultService.Response:
+            return await self._future
+
+    async def body(runner: BenchmarkRunner) -> tuple[int, int]:
+        _with_env_clients(runner, 0)
+        runner._on_holders(HoldRegistry(holds=[HoldEntry(caller_id="/arena/env_0/arena_env_node", reason="reset", count=1)]))
+        runner._episode_records[0][1] = EpisodeRecord(episode_id=1, outcome_state=EpisodeRecord.QUEUED)
+
+        fut_queued: asyncio.Future[RunEpisode.Impl.GetResultService.Response] = asyncio.get_running_loop().create_future()
+
+        async def finish_after_queued_hold() -> None:
+            await asyncio.sleep(1.15)
+            resp = RunEpisode.Impl.GetResultService.Response()
+            resp.result.episode_id = 1
+            resp.result.state = EpisodeRecord.SUCCESS
+            fut_queued.set_result(resp)
+
+        t_finish = asyncio.create_task(finish_after_queued_hold())
+        res_ok = await runner._await_episode_result(
+            typing.cast(typing.Any, _FakeActionClient(fut_queued)),
+            typing.cast(typing.Any, object()),
+            0,
+        )
+        await t_finish
+
+        fut_hung: asyncio.Future[RunEpisode.Impl.GetResultService.Response] = asyncio.get_running_loop().create_future()
+        runner._episode_records[0][2] = EpisodeRecord(episode_id=2, outcome_state=EpisodeRecord.QUEUED)
+
+        async def publish_terminal_record() -> None:
+            await asyncio.sleep(0.05)
+            runner._episode_records[0][2] = EpisodeRecord(episode_id=2, outcome_state=EpisodeRecord.FAILED, outcome_info="timeout")
+
+        t_term = asyncio.create_task(publish_terminal_record())
+        res_grace = await runner._await_episode_result(
+            typing.cast(typing.Any, _FakeActionClient(fut_hung)),
+            typing.cast(typing.Any, object()),
+            0,
+        )
+        await t_term
+        return int(res_ok.result.state), int(res_grace.result.state)
+
+    assert _drive(tmp_path, body) == (int(EpisodeRecord.SUCCESS), int(EpisodeRecord.FAILED))
