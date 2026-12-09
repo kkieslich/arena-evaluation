@@ -11,12 +11,14 @@ import logging
 import os
 import pathlib
 import subprocess
+import threading
 import typing
 
 import yaml
 from arena_runtime.env.task_layer import decode_modes
 from rclpy.parameter import Parameter
 
+from .config import parse_metadata
 from .lockstep import LockstepSummary
 from .step import StepErrorKind, StepResult
 
@@ -29,8 +31,14 @@ SUPERSEDED_PROGRESS = "superseded_progress.csv"
 RUN_PACKAGES = (("humansim", "arena_humansim", "humansim"), ("arena_evaluation", "arena_evaluation", "arena_evaluation"))
 
 
+def _without_metadata(obj: object) -> object:
+    if isinstance(obj, dict) and "metadata" in obj:
+        return {k: v for k, v in obj.items() if k != "metadata"}
+    return obj
+
+
 def compute_config_hash(suite: object, contest: object) -> str:
-    blob = json.dumps([suite, contest], sort_keys=True, default=str)
+    blob = json.dumps([_without_metadata(suite), _without_metadata(contest)], sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()
 
 
@@ -207,6 +215,7 @@ class Manifest:
     contest_provenance: dict | None = None
     #: the checkouts the run depends on (`capture_commits`); None in manifests written before it was recorded
     commits: dict | None = None
+    metadata: dict[str, typing.Any] | None = None
 
     def to_yaml(self) -> str:
         return yaml.dump(dataclasses.asdict(self), allow_unicode=True, sort_keys=False)
@@ -685,3 +694,55 @@ class RunDir:
             tmp.write_text(f"{first + count}\n")
             os.replace(tmp, counter)
         return first
+
+
+METADATA_FILENAME = "metadata.yaml"
+_METADATA_LOCK = threading.Lock()
+
+
+def _read_raw_sidecar(run_dir: pathlib.Path) -> dict[str, typing.Any]:
+    sidecar = run_dir / METADATA_FILENAME
+    if not sidecar.is_file():
+        return {}
+    try:
+        loaded = yaml.safe_load(sidecar.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def load_run_metadata(run_dir: pathlib.Path, manifest: Manifest | None = None) -> dict[str, typing.Any]:
+    """Effective metadata for a run: `(manifest.metadata or {})` overlaid by `<run_dir>/metadata.yaml`."""
+    if manifest is None:
+        manifest_path = run_dir / "manifest.yaml"
+        if manifest_path.is_file():
+            try:
+                manifest = Manifest.from_yaml(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
+                manifest = None
+    base = dict(manifest.metadata or {}) if manifest is not None else {}
+    raw_sidecar = _read_raw_sidecar(run_dir)
+    try:
+        return parse_metadata(base | raw_sidecar)
+    except ValueError:
+        return parse_metadata(base)
+
+
+def save_run_metadata(run_dir: pathlib.Path, patch: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    """Atomically persist a Web-UI or CLI metadata patch to `<run_dir>/metadata.yaml` without touching `manifest.yaml`."""
+    if not isinstance(patch, dict):
+        raise ValueError(f"metadata patch must be a mapping, got {patch!r}")
+    normalized = parse_metadata(patch)
+    updates: dict[str, typing.Any] = {}
+    for raw_key, raw_val in patch.items():
+        key = raw_key.strip()
+        if key in normalized:
+            updates[key] = normalized[key]
+        elif raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()) or (key == "tags" and isinstance(raw_val, (list, tuple)) and not normalized.get("tags")):
+            updates[key] = None
+    with _METADATA_LOCK:
+        sidecar_data = _read_raw_sidecar(run_dir) | updates
+        tmp = run_dir / ".metadata.yaml.tmp"
+        tmp.write_text(yaml.safe_dump(sidecar_data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        os.replace(tmp, run_dir / METADATA_FILENAME)
+    return load_run_metadata(run_dir)

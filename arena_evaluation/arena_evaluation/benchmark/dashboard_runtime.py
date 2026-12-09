@@ -403,7 +403,14 @@ class RuntimeBridge:
                 f"run {run_id} already exists in {data_root}",
                 "pick another run id, or resume it with arena evaluation benchmark --resume",
             )
+        from .config import parse_metadata
+
         tokens = _launch_tokens(body.get("args", ""))
+        try:
+            meta = parse_metadata(body.get("metadata"))
+        except ValueError as exc:
+            raise ControlError(400, str(exc)) from exc
+        meta_argv = [flag for key, val in meta.items() for flag in ("--meta", f"{key}={chr(44).join(val) if isinstance(val, list) else val}")]
         owner, runtime_up = self.run(_domain_busy())
         if owner is not None:
             raise ControlError(
@@ -433,6 +440,7 @@ class RuntimeBridge:
             run_id,
             "--data-root",
             str(data_root),
+            *meta_argv,
             *tokens,
         ]
         with log.open("w") as out:

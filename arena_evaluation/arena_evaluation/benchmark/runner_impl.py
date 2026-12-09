@@ -837,9 +837,13 @@ class _RunnerExecMixin(_RunnerExecHost):
         state: str,
         *,
         sim_start: float | None = None,
+        ns: str | None = None,
     ) -> None:
         if self._progress is None:
             return
+        if ns is None and env_id is not None:
+            record = self._env_records.get(env_id)
+            ns = record.fqn if record is not None and record.fqn else f"/env_{env_id}"
         self._progress.update_slot(
             slot_index=slot_index,
             env_id=env_id,
@@ -850,6 +854,7 @@ class _RunnerExecMixin(_RunnerExecHost):
             ep_total=step.episodes,
             state=state,
             sim_start=sim_start,
+            ns=ns,
         )
 
     async def _stop_recording(self, env_id: int, episode_id: int, rec: EpisodeRecord) -> None:

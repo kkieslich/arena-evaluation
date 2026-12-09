@@ -9,16 +9,21 @@ import pathlib
 import subprocess
 import types
 
+import pytest
 from arena_runtime.env.task_layer import encode_modes
 from rcl_interfaces.msg import Parameter as MsgParameter
 from rcl_interfaces.msg import ParameterType, ParameterValue
 
+from arena_evaluation.benchmark.config import Contest, Suite, parse_meta_items, parse_metadata
 from arena_evaluation.benchmark.state import (
     Manifest,
     ProgressLog,
     RunDir,
     _params_to_json,
+    compute_config_hash,
     find_most_recent_resumable,
+    load_run_metadata,
+    save_run_metadata,
 )
 from arena_evaluation.benchmark.step import StepResult
 
@@ -359,3 +364,124 @@ def test_run_dir_attach_log_handler(tmp_path: pathlib.Path):
             if isinstance(handler, logging.FileHandler):
                 logger.removeHandler(handler)
                 handler.close()
+
+
+def test_parse_metadata_suite_contest_and_cli_meta_flags():
+    meta = parse_metadata(
+        {
+            "title": "  FlowEdit Social Gate  ",
+            "project": "FLOWEDIT",
+            "group": "G2.2",
+            "purpose": "Compare FlowEdit against MPPI in dense crowds",
+            "target": "Table II",
+            "tags": "stage2, social, stage2, ",
+            "batch": 3,
+            "ablation": True,
+        }
+    )
+    assert meta == {
+        "title": "FlowEdit Social Gate",
+        "project": "FLOWEDIT",
+        "group": "G2.2",
+        "purpose": "Compare FlowEdit against MPPI in dense crowds",
+        "target": "Table II",
+        "tags": ["stage2", "social"],
+        "batch": 3,
+        "ablation": True,
+    }
+
+    cli_meta = parse_meta_items(
+        [
+            "title=Gate 2.2 Run",
+            "project=FLOWEDIT",
+            "tags=stage2,flowedit",
+            "tags=social,stage2",
+            "custom=val=with=equals",
+        ]
+    )
+    assert cli_meta == {
+        "title": "Gate 2.2 Run",
+        "project": "FLOWEDIT",
+        "tags": ["stage2", "flowedit", "social"],
+        "custom": "val=with=equals",
+    }
+
+    with pytest.raises(ValueError, match="--meta expects KEY=VALUE"):
+        parse_meta_items(["missing_equals"])
+    with pytest.raises(ValueError, match="metadata.title must be text"):
+        parse_metadata({"title": ["not", "text"]})
+    with pytest.raises(ValueError, match="must be a scalar"):
+        parse_metadata({"nested": {"bad": 1}})
+
+    stage = {"name": "s1", "episodes": 1, "robot": "jackal", "map": "map_empty", "tm_robots": "random", "tm_obstacles": "random"}
+    suite = Suite.parse("s", {"metadata": {"project": "INFRA", "tags": ["ci"]}, "stages": [stage]})
+    assert suite.metadata == {"project": "INFRA", "tags": ["ci"]}
+
+    list_contest = Contest.parse("c_list", [{"name": "dwb"}])
+    assert list_contest.metadata == {}
+
+    dict_contest = Contest.parse(
+        "c_dict",
+        {"metadata": {"group": "Gate 1", "target": "Fig. 3"}, "contestants": [{"name": "dwb"}]},
+    )
+    assert dict_contest.metadata == {"group": "Gate 1", "target": "Fig. 3"}
+
+    sweep_contest = Contest.parse(
+        "c_sweep",
+        {"name": "mppi", "metadata": {"project": "FLOWEDIT"}, "mobile": {"driver": "nav2", "local_planner": ["mppi", "dwb"]}},
+    )
+    assert sweep_contest.metadata == {"project": "FLOWEDIT"}
+    assert all("metadata" not in c.args for c in sweep_contest.contestants)
+
+
+def test_metadata_excluded_from_config_hash_and_sidecar_keeps_manifest_immutable(tmp_path: pathlib.Path):
+    suite_plain = {"stages": [{"name": "s1", "episodes": 2}]}
+    suite_meta = {"metadata": {"project": "FLOWEDIT", "title": "v1"}, "stages": [{"name": "s1", "episodes": 2}]}
+    contest_plain = {"contestants": [{"name": "dwb"}]}
+    contest_meta = {"metadata": {"group": "G2.2"}, "contestants": [{"name": "dwb"}]}
+
+    expected_hash = compute_config_hash(suite_plain, contest_plain)
+    assert compute_config_hash(suite_meta, contest_meta) == expected_hash
+
+    manifest = _make_manifest(
+        run_id="r-meta",
+        config_hash=expected_hash,
+        metadata={"title": "Initial Title", "project": "FLOWEDIT", "tags": ["v1"]},
+    )
+    run_dir = RunDir.create(tmp_path, "r-meta", manifest, lane="l0")
+    run_dir.progress.close()
+    manifest_file = run_dir.path / "manifest.yaml"
+    manifest_bytes_before = manifest_file.read_bytes()
+
+    lane1 = RunDir.create(
+        tmp_path,
+        "r-meta",
+        _make_manifest(run_id="r-meta", config_hash=expected_hash, metadata={"title": "Different Lane Meta"}),
+        lane="l1",
+    )
+    lane1.progress.close()
+
+    assert load_run_metadata(run_dir.path) == {"title": "Initial Title", "project": "FLOWEDIT", "tags": ["v1"]}
+
+    merged = save_run_metadata(
+        run_dir.path,
+        {"group": "G2.2", "target": "Table II", "purpose": "Paper main table", "tags": ["stage2", "paper"]},
+    )
+    assert merged == {
+        "title": "Initial Title",
+        "project": "FLOWEDIT",
+        "group": "G2.2",
+        "target": "Table II",
+        "purpose": "Paper main table",
+        "tags": ["stage2", "paper"],
+    }
+
+    cleared = save_run_metadata(run_dir.path, {"title": "", "tags": []})
+    assert cleared == {
+        "project": "FLOWEDIT",
+        "group": "G2.2",
+        "target": "Table II",
+        "purpose": "Paper main table",
+    }
+    assert manifest_file.read_bytes() == manifest_bytes_before
+    assert not (run_dir.path / ".metadata.yaml.tmp").exists()

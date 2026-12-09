@@ -45,7 +45,73 @@ _LEGACY_MODE_PREFIX = "tm_"
 # Keys a stage carries that are not fields of Suite.Stage: they are parsed separately.
 _STAGE_EXTRA_KEYS = ("timeout", "timeout_peds", "optim")
 
-_SUITE_KEYS = frozenset({"name", "stages", "launch", "references", "metrics", "task_layer", "record"})
+_SUITE_KEYS = frozenset({"name", "stages", "launch", "references", "metrics", "task_layer", "record", "metadata"})
+
+METADATA_TEXT_KEYS = ("title", "project", "group", "purpose", "target")
+METADATA_KEYS = (*METADATA_TEXT_KEYS, "tags")
+
+
+def parse_metadata(obj: object) -> dict[str, typing.Any]:
+    """Normalize structured experiment metadata (`title`, `project`, `group`, `purpose`, `target`, `tags`) plus custom scalar fields."""
+    if obj is None:
+        return {}
+    if not isinstance(obj, dict):
+        raise ValueError(f"metadata must be a mapping, got {obj!r}")
+    out: dict[str, typing.Any] = {}
+    for raw_key, value in obj.items():
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            raise ValueError(f"metadata keys must be non-empty strings, got {raw_key!r}")
+        key = raw_key.strip()
+        if value is None:
+            continue
+        if key == "tags":
+            if isinstance(value, str):
+                tags = [part.strip() for part in value.split(",") if part.strip()]
+            elif isinstance(value, (list, tuple)) and all(isinstance(item, (str, int, float)) and not isinstance(item, bool) for item in value):
+                tags = [str(item).strip() for item in value if str(item).strip()]
+            else:
+                raise ValueError(f"metadata.tags must be a list of strings or comma-separated text, got {value!r}")
+            if tags:
+                out["tags"] = list(dict.fromkeys(tags))
+        elif key in METADATA_TEXT_KEYS:
+            if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+                raise ValueError(f"metadata.{key} must be text, got {value!r}")
+            text = str(value).strip()
+            if text:
+                out[key] = text
+        else:
+            if not isinstance(value, (str, int, float, bool)):
+                raise ValueError(f"metadata.{key} must be a scalar (str, int, float, bool), got {value!r}")
+            if isinstance(value, str):
+                text = value.strip()
+                if text:
+                    out[key] = text
+            else:
+                out[key] = value
+    return out
+
+
+def parse_meta_items(items: typing.Sequence[str] | None) -> dict[str, typing.Any]:
+    """Parse repeatable `--meta KEY=VALUE` CLI flags (`tags=a,b` splits comma-separated tags)."""
+    if not items:
+        return {}
+    raw: dict[str, typing.Any] = {}
+    tags: list[str] = []
+    saw_tags = False
+    for item in items:
+        key, sep, value = item.partition("=")
+        key = key.strip()
+        if not sep or not key:
+            raise ValueError(f"--meta expects KEY=VALUE, got {item!r}")
+        if key == "tags":
+            saw_tags = True
+            tags.extend(part.strip() for part in value.split(",") if part.strip())
+        else:
+            raw[key] = value
+    if saw_tags:
+        raw["tags"] = tags
+    return parse_metadata(raw)
+
 
 #: The keys of a suite's `record` block, what the recorder keeps of a run (see `parse_record`)
 RECORD_KEYS = frozenset({"exclude", "tf_frames", "rates_hz"})
@@ -193,6 +259,7 @@ class Suite(typing.NamedTuple):
             metrics=cls._parse_metrics(obj.get("metrics") or {}),
             record=parse_record(obj.get("record")),
             task_layer=task_layer_key,
+            metadata=parse_metadata(obj.get("metadata")),
         )
 
     @staticmethod
@@ -267,6 +334,7 @@ class Suite(typing.NamedTuple):
     record: dict[str, typing.Any] = {}
     #: which reference runs `references` adds (`REFERENCE_TYPES`); a suite built with `references=True` gets both
     reference_types: tuple[str, ...] = REFERENCE_TYPES
+    metadata: dict[str, typing.Any] = {}
 
     def adds_reference(self, reference_type: str) -> bool:
         """Whether the runner adds the `reference_type` runs (`REFERENCE_TYPES`) to this suite's steps."""
@@ -310,6 +378,7 @@ class Contest:
     name: str
     description: str | None
     contestants: list[Contestant]
+    metadata: dict[str, typing.Any] = attrs.field(factory=dict)
 
     def config(self, index: int) -> Contestant:
         return self.contestants[index]
@@ -322,11 +391,13 @@ class Contest:
             if "contestants" in obj and isinstance(obj["contestants"], list):
                 contest_name = str(obj.get("name") or name)
                 description = obj.get("description")
+                metadata = parse_metadata(obj.get("metadata"))
                 sub = cls._parse_list(contest_name, obj["contestants"])
                 return cls(
                     name=contest_name,
                     description=description,
                     contestants=sub.contestants,
+                    metadata=metadata,
                 )
             return cls._parse_sweep(name, obj)
         raise ValueError(f"contest must be list or dict, got {type(obj).__name__}")
@@ -353,6 +424,7 @@ class Contest:
     def _parse_sweep(cls, name: str, spec: dict) -> Contest:
         spec = dict(spec)
         description = spec.pop("description", None)
+        metadata = parse_metadata(spec.pop("metadata", None))
         prefix = spec.pop("name", None)
         robot_parts = _parse_parts(prefix or name, spec.pop("parts", None))
 
@@ -404,7 +476,7 @@ class Contest:
             contestants.append(Contestant(name=entry_name, args=args, parts=robot_parts))
 
         cls._reject_duplicate_names(contestants)
-        return cls(name=name, description=description, contestants=contestants)
+        return cls(name=name, description=description, contestants=contestants, metadata=metadata)
 
     @staticmethod
     def _reject_duplicate_names(contestants: list[Contestant]) -> None:

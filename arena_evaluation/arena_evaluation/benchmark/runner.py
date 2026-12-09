@@ -33,7 +33,7 @@ from arena_runtime_msgs.msg import (
 from arena_runtime_msgs.srv import DespawnEnv, SpawnEnv
 
 from . import dashboard, runner_cli, runner_impl, runner_plan
-from .config import Contest, Suite
+from .config import Contest, Suite, parse_meta_items, parse_metadata
 from .lockstep import LockstepMonitor
 from .progress_display import BenchmarkProgressDisplay
 from .runner_cli import data_root
@@ -59,7 +59,7 @@ from .runner_plan import (
     stage_request,
     step_status,
 )
-from .state import RunDir, compute_config_hash, find_most_recent_resumable
+from .state import RunDir, compute_config_hash, find_most_recent_resumable, save_run_metadata
 from .step import Step
 
 __all__ = [
@@ -307,6 +307,7 @@ def cli_main(argv: list[str] | None = None) -> int:
     arena_passthrough = runner_cli.parse_extras(parser, extras)
     run_dir: RunDir | None = None
     try:
+        cli_meta = parse_meta_items(args.meta)
         share = pathlib.Path(get_package_share_directory("arena_evaluation"))
         root = data_root(share, args.data_root)
         if args.viz and (problem := dashboard.port_problem(dashboard.DEFAULT_HOST, args.viz_port, root)) is not None:
@@ -329,6 +330,8 @@ def cli_main(argv: list[str] | None = None) -> int:
             if simulator is not None:
                 arena_passthrough["sim"] = simulator
             runner_plan._warn_config_drift(manifest)
+            if cli_meta:
+                save_run_metadata(run_dir.path, cli_meta)
             run_dir.progress.write_comment(f"resumed at {datetime.datetime.now(tz=datetime.UTC).isoformat()}")
         else:
             (
@@ -393,6 +396,7 @@ def cli_main(argv: list[str] | None = None) -> int:
                 scale_episodes=scale_episodes,
                 cli_args=sys.argv[1:] if argv is None else list(argv),
                 commits=commits,
+                metadata=parse_metadata({**suite.metadata, **contest.metadata, **cli_meta}) or None,
             )
             run_dir = RunDir.create(root, run_id, manifest, lane=lane)
     except FileNotFoundError as exc:
