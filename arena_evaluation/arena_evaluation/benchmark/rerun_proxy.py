@@ -37,6 +37,8 @@ class ControlError(Exception):
 LOOPBACK = "127.0.0.1"
 CHUNK_BYTES = 65536
 MAX_DOMAIN_ID = 232
+RERUN_GRPC_SERVICE = "rerun.sdk_comms.v1alpha1.MessageProxyService"
+LIVE_VIEWER_COOKIE = "arena_rerun_live"
 _NS_RE = re.compile(r"^/[A-Za-z0-9_/]+$")
 _EP_DIR_RE = re.compile(r"^episode_[A-Za-z0-9._-]+$")
 _FONT_LINK_RE = re.compile(r"<link\b[^>]*fonts\.g(?:oogleapis|static)\.com[^>]*>", re.IGNORECASE)
@@ -106,6 +108,66 @@ def parse_ns(value: object, env_id: int) -> str:
     return value.strip()
 
 
+def match_root_grpc_parts(parts: list[str]) -> list[str] | None:
+    """Match root-level Rerun gRPC-Web service paths (`/rerun.sdk_comms.../Method` or `/proxy/...`)."""
+    if len(parts) == 2 and parts[0] == RERUN_GRPC_SERVICE:
+        return parts
+    if len(parts) == 3 and parts[0] == "proxy" and parts[1] == RERUN_GRPC_SERVICE:
+        return parts[1:]
+    if parts == ["proxy"]:
+        return parts
+    return None
+
+
+def _cookie_value(cookie_header: str | None, name: str) -> str | None:
+    if not cookie_header:
+        return None
+    for item in cookie_header.split(";"):
+        if "=" not in item:
+            continue
+        key, val = item.split("=", 1)
+        if key.strip() == name:
+            return val.strip()
+    return None
+
+
+def viewer_live_cookie_header(query: str) -> str | None:
+    if not query:
+        return None
+    qs = urllib.parse.parse_qs(query)
+    dom_vals, env_vals = qs.get("domain_id"), qs.get("env_id")
+    if not dom_vals or not env_vals:
+        return None
+    try:
+        dom = parse_domain_id(dom_vals[0])
+        env = parse_env_id(env_vals[0])
+    except ControlError:
+        return None
+    return f"{LIVE_VIEWER_COOKIE}={dom}:{env}; Path=/; HttpOnly; SameSite=Lax"
+
+
+def resolve_live_route(query: str, *, referer: str | None = None, cookie: str | None = None) -> tuple[int, int]:
+    """Resolve `(domain_id, env_id)` for a root gRPC-Web request from query, viewer Referer, or viewer session cookie."""
+    if query:
+        qs = urllib.parse.parse_qs(query)
+        if (dom_vals := qs.get("domain_id")) and (env_vals := qs.get("env_id")):
+            return parse_domain_id(dom_vals[0]), parse_env_id(env_vals[0])
+    if referer:
+        ref = urllib.parse.urlsplit(referer)
+        ref_qs = urllib.parse.parse_qs(ref.query)
+        if (dom_vals := ref_qs.get("domain_id")) and (env_vals := ref_qs.get("env_id")):
+            return parse_domain_id(dom_vals[0]), parse_env_id(env_vals[0])
+    cookie_raw = _cookie_value(cookie, LIVE_VIEWER_COOKIE)
+    if cookie_raw and ":" in cookie_raw:
+        dom_part, env_part = cookie_raw.split(":", 1)
+        return parse_domain_id(dom_part), parse_env_id(env_part)
+    raise ControlError(
+        400,
+        "missing live Rerun target (domain_id, env_id)",
+        "open Watch Live from a run or runtime environment",
+    )
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind((LOOPBACK, 0))
@@ -163,6 +225,7 @@ def proxy_viewer_asset(
     handler: http.server.BaseHTTPRequestHandler,
     subparts: list[str],
     *,
+    query: str = "",
     head_only: bool = False,
 ) -> None:
     """Proxy a static Rerun Web Viewer asset (`index.html`, `.js`, `.wasm`) from the local viewer server."""
@@ -190,6 +253,8 @@ def proxy_viewer_asset(
                 handler.send_header("Content-Type", content_type)
                 handler.send_header("Content-Length", str(len(cleaned)))
                 handler.send_header("Cache-Control", "no-cache")
+                if (cookie_hdr := viewer_live_cookie_header(query)) is not None:
+                    handler.send_header("Set-Cookie", cookie_hdr)
                 handler.end_headers()
                 if not head_only:
                     handler.wfile.write(cleaned)
@@ -455,8 +520,9 @@ def start_live_view_payload(body: dict[str, typing.Any]) -> dict[str, typing.Any
         "env_id": env_id,
         "grpc_port": grpc_port,
         "web_port": web_port,
-        "proxy_path": f"/api/rerun/live/{domain_id}/{env_id}/proxy",
-        "viewer_path": "/api/rerun/viewer/",
+        "proxy_path": "/proxy",
+        "live_path": f"/api/rerun/live/{domain_id}/{env_id}/proxy",
+        "viewer_path": f"/api/rerun/viewer/?domain_id={domain_id}&env_id={env_id}",
     }
 
 

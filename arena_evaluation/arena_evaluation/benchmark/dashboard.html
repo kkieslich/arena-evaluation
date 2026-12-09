@@ -981,13 +981,13 @@ function stepBar(steps, total) {
 
 function buildLiveViewerUrl(dom, envId, basePrefix = BASE) {
   const proto = location.protocol === "https:" ? "rerun+https:" : "rerun+http:";
-  const grpcUrl = `${proto}//${location.host}${basePrefix}/api/rerun/live/${encodeURIComponent(dom)}/${encodeURIComponent(envId)}/proxy`;
-  return `${basePrefix}/api/rerun/viewer/?url=${encodeURIComponent(grpcUrl)}`;
+  const grpcUrl = `${proto}//${location.host}/proxy`;
+  return `${basePrefix}/api/rerun/viewer/?url=${encodeURIComponent(grpcUrl)}&domain_id=${encodeURIComponent(dom)}&env_id=${encodeURIComponent(envId)}&notebook=0&persist=0`;
 }
 
 function buildReplayViewerUrl(runId, epId, basePrefix = BASE) {
   const rrdUrl = `${location.origin}${basePrefix}/api/runs/${encodeURIComponent(runId)}/episodes/${encodeURIComponent(epId)}/replay.rrd`;
-  return `${basePrefix}/api/rerun/viewer/?url=${encodeURIComponent(rrdUrl)}`;
+  return `${basePrefix}/api/rerun/viewer/?url=${encodeURIComponent(rrdUrl)}&notebook=0&persist=0`;
 }
 
 function goalClosedPct(startRaw, minRaw) {
