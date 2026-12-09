@@ -510,8 +510,9 @@ class _RunnerEnvMixin(_RunnerHost):
         )
         last_sim = self.sim_time.to_seconds()
         last_move = time.monotonic()
+        active_states = (EpisodeRecord.QUEUED, EpisodeRecord.RUNNING)
         records = self._episode_records.get(env_id, {})
-        ended_before = {episode_id for episode_id, record in records.items() if record.outcome_state != EpisodeRecord.RUNNING}
+        ended_before = {episode_id for episode_id, record in records.items() if record.outcome_state not in active_states}
         ended_seen: float | None = None
         try:
             while True:
@@ -520,7 +521,7 @@ class _RunnerEnvMixin(_RunnerHost):
                     response = result_task.result()
                     assert isinstance(response, RunEpisode.Impl.GetResultService.Response)
                     return response
-                ended = [record for episode_id, record in records.items() if episode_id not in ended_before and record.outcome_state != EpisodeRecord.RUNNING]
+                ended = [record for episode_id, record in records.items() if episode_id not in ended_before and record.outcome_state not in active_states]
                 if ended:
                     # the env published the episode's outcome; an env whose executor fell behind (overloaded, lockstep off)
                     # may never answer the action's result request: take the outcome from the record after a grace period
@@ -533,6 +534,8 @@ class _RunnerEnvMixin(_RunnerHost):
                         response.result.info = record.outcome_info
                         response.result.episode_id = record.episode_id
                         return response
+                else:
+                    ended_seen = None
                 now_sim = self.sim_time.to_seconds()
                 if now_sim > last_sim or self._env_holds:
                     last_sim, last_move = now_sim, time.monotonic()
