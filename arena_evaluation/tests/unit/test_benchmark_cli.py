@@ -449,3 +449,45 @@ def test_main_kill_with_processes(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "[killed] pid 1234 (benchmark_runner)" in out
     assert "[force_killed] pid 5678 (simulation)" in out
+
+
+def test_cli_list_and_serve_accept_explicit_root_and_arena_benchmarks_root_directly(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    campaign = tmp_path / "campaign_direct"
+    campaign.mkdir()
+    _make_run(campaign, "study_run_1")
+
+    assert cli_mod.main(["list", "--root", str(campaign)]) == 0
+    assert "study_run_1" in capsys.readouterr().out
+
+    monkeypatch.setenv("ARENA_BENCHMARKS_ROOT", str(campaign))
+    monkeypatch.setenv("ARENA_DATA_DIR", str(tmp_path / "ignored_ws_data"))
+    assert cli_mod.main(["list"]) == 0
+    assert "study_run_1" in capsys.readouterr().out
+
+    captured: dict[str, object] = {}
+
+    def _fake_serve(
+        host: str,
+        port: int,
+        data_root: pathlib.Path,
+        run_id: str | None = None,
+        exit_with: int | None = None,
+        *,
+        runtime: bool = False,
+        exit_on_eof: bool = False,
+    ) -> int:
+        captured["data_root"] = data_root
+        return 0
+
+    monkeypatch.setattr("arena_evaluation.benchmark.dashboard.serve", _fake_serve)
+    assert cli_mod.main(["serve", "--port", "0"]) == 0
+    assert captured["data_root"] == campaign
+
+    other_campaign = tmp_path / "campaign_flag"
+    other_campaign.mkdir()
+    assert cli_mod.main(["serve", "--root", str(other_campaign), "--port", "0"]) == 0
+    assert captured["data_root"] == other_campaign

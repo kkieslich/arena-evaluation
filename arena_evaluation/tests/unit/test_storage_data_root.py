@@ -6,7 +6,7 @@ import pathlib
 
 import yaml
 
-from arena_evaluation.storage.data_root import latest_benchmark
+from arena_evaluation.storage.data_root import benchmarks_root, latest_benchmark
 
 
 # benchmarks_root
@@ -76,3 +76,15 @@ def test_latest_benchmark_default_root_uses_benchmarks_root(tmp_path: pathlib.Pa
     _write_manifest(fake_root / "run_a", created_at="2026-01-01T00:00:00+00:00")
     newest = _write_manifest(fake_root / "run_b", created_at="2026-02-01T00:00:00+00:00")
     assert latest_benchmark(environ={"ARENA_DATA_DIR": str(tmp_path)}) == newest
+
+
+def test_benchmarks_root_accepts_explicit_root_and_arena_benchmarks_root_directly(tmp_path: pathlib.Path):
+    campaign = tmp_path / "campaign_s2"
+    campaign.mkdir()
+    ws_data = tmp_path / "ws_data"
+    assert benchmarks_root(campaign) == campaign
+    assert benchmarks_root(str(campaign), environ={"ARENA_DATA_DIR": str(ws_data)}) == campaign
+    assert benchmarks_root(environ={"ARENA_BENCHMARKS_ROOT": str(campaign), "ARENA_DATA_DIR": str(ws_data)}) == campaign
+    assert benchmarks_root(environ={"ARENA_DATA_DIR": str(ws_data)}) == ws_data / "benchmarks"
+    newest = _write_manifest(campaign / "run_direct", created_at="2026-04-01T00:00:00+00:00")
+    assert latest_benchmark(environ={"ARENA_BENCHMARKS_ROOT": str(campaign)}) == newest

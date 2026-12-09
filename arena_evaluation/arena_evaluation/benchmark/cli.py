@@ -9,8 +9,8 @@ import time
 from arena_evaluation.storage.data_root import benchmarks_root
 
 
-def _data_root() -> pathlib.Path:
-    return benchmarks_root()
+def _data_root(override: str | None = None) -> pathlib.Path:
+    return benchmarks_root(override)
 
 
 def _resolve_run(data_root: pathlib.Path, run_id: str | None) -> pathlib.Path:
@@ -45,7 +45,7 @@ def _count_by_status(steps: dict) -> dict[str, int]:
 def _cmd_list(args: argparse.Namespace) -> int:
     from .state import Manifest, StateFile
 
-    data_root = pathlib.Path(args.data_root) if args.data_root else _data_root()
+    data_root = _data_root(args.data_root)
 
     if not data_root.is_dir():
         print(f"no benchmark runs in {data_root}")
@@ -213,7 +213,7 @@ def _status_from_disk(data_root: pathlib.Path, run_id: str | None) -> str:
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
-    data_root = pathlib.Path(args.data_root) if args.data_root else _data_root()
+    data_root = _data_root(args.data_root)
     run_id: str | None = args.run_id
 
     if not args.watch:
@@ -268,7 +268,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 
 def _cmd_tail(args: argparse.Namespace) -> int:
-    data_root = pathlib.Path(args.data_root) if args.data_root else _data_root()
+    data_root = _data_root(args.data_root)
     run_path = _resolve_run(data_root, args.run_id)
     csv_path = run_path / "progress.csv"
 
@@ -328,8 +328,7 @@ def _cmd_console(args: argparse.Namespace) -> int:
 
     run_id = args.run_id
     if not run_id:
-        # Resolve the run id from the most recent run directory
-        run_path = _resolve_run(_data_root(), None)
+        run_path = _resolve_run(_data_root(args.data_root), None)
         manifest_path = run_path / "manifest.yaml"
         from .state import Manifest
 
@@ -414,19 +413,19 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_list = sub.add_parser("list", help="list benchmark runs")
-    p_list.add_argument("--data-root", default=None, metavar="PATH")
+    p_list.add_argument("--data-root", "--root", dest="data_root", default=None, metavar="PATH")
 
     p_status = sub.add_parser("status", help="show run status")
-    p_status.add_argument("--data-root", default=None, metavar="PATH")
+    p_status.add_argument("--data-root", "--root", dest="data_root", default=None, metavar="PATH")
     p_status.add_argument("--watch", action="store_true", help="subscribe to live topic")
     p_status.add_argument("run_id", nargs="?", default=None)
 
     p_tail = sub.add_parser("tail", help="tail progress.csv of a run")
-    p_tail.add_argument("--data-root", default=None, metavar="PATH")
+    p_tail.add_argument("--data-root", "--root", dest="data_root", default=None, metavar="PATH")
     p_tail.add_argument("run_id", nargs="?", default=None)
 
     p_ps = sub.add_parser("ps", help="list running arena processes (benchmark runner, sim, nodes)")
-    p_ps.add_argument("--data-root", default=None, metavar="PATH")
+    p_ps.add_argument("--data-root", "--root", dest="data_root", default=None, metavar="PATH")
 
     p_kill = sub.add_parser(
         "kill",
@@ -459,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     p_console = sub.add_parser("console", help="tail a benchmark run's console log")
-    p_console.add_argument("--data-root", default=None, metavar="PATH")
+    p_console.add_argument("--data-root", "--root", dest="data_root", default=None, metavar="PATH")
     p_console.add_argument("--lines", type=int, default=200, help="tail lines (default 200)")
     p_console.add_argument("--follow", action="store_true", help="follow new output until the runner exits")
     p_console.add_argument("run_id", nargs="?", default=None)
