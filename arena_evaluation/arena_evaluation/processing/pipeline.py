@@ -761,12 +761,12 @@ def _failed_evaluation(ep: EpisodeDescriptor, error: Exception) -> EpisodeEvalua
                 for robot_id, bundle in bundles.items()
             ]
             facts = [
-                _unaligned_facts(
+                _failed_facts(
                     ep,
                     metadata,
                     robot_id,
                     bundle.episode_lifecycle,
-                    bundle.episode_integrity,
+                    error,
                 )
                 for robot_id, bundle in bundles.items()
             ]
@@ -809,6 +809,27 @@ def _status_evaluation(
         ep.episode_id,
         [_status_row(ep, metadata, robot, status, reason, record)],
         [facts] if facts is not None else None,
+    )
+
+
+def _failed_facts(
+    ep: EpisodeDescriptor,
+    metadata: RunMetadata | None,
+    robot: str,
+    record: pl.DataFrame | pl.LazyFrame | None,
+    error: Exception,
+) -> ScopedFactTables:
+    """The invalid fact row of an episode whose metric evaluation raised an unhandled exception."""
+    from arena_evaluation.processing.scoped_evaluator import failed_episode_facts
+
+    outcome_state, outcome_info = _record_outcome(record, metadata)
+    result, _ = outcome_verdict(outcome_state, outcome_info)
+    return failed_episode_facts(
+        run_id=ep.benchmark_id,
+        episode_id=ep.episode_id,
+        robot_id=robot,
+        result=result,
+        error=error,
     )
 
 
@@ -1254,7 +1275,7 @@ class ProcessingPipeline:
         every calculator) unless an unhandled evaluation error occurred."""
         if evaluation.facts is not None:
             write_fact_tables(evaluation.facts, evaluation.metrics_dir)
-        if evaluation.facts is not None or not any(row.get("status") == "error" for row in evaluation.rows):
+        if evaluation.facts is not None and not any(row.get("status") == "error" for row in evaluation.rows):
             write_episode_stamp(evaluation.metrics_dir, calculators)
 
     def extract_benchmark(self, benchmark_id: str, force_extract: bool = False) -> None:

@@ -373,8 +373,14 @@ def test_loop_timeout_episode_recovers_duration_and_passes_benchmark_contract(
         ),
         RuntimeError("synthetic calculator failure"),
     )
+    assert episode_is_complete(bdir / "episodes" / "episode_000" / "metrics", pipeline.calculators)
+
     assert err_eval.facts is not None
     assert err_eval.facts.episodes.height == 1
+    assert str(err_eval.facts.episodes["invalid_reason"][0]) == "evaluation_error:RuntimeError"
+    null_reason_str = str(err_eval.facts.episodes["null_reason"][0])
+    assert ":exception:RuntimeError" in null_reason_str
+    assert "topic_missing:robot_tracks" not in null_reason_str
     err_metrics = tmp_path / "err_metrics"
     err_eval_copy = type(err_eval)(
         episode_id=err_eval.episode_id,
@@ -384,7 +390,7 @@ def test_loop_timeout_episode_recovers_duration_and_passes_benchmark_contract(
     )
     pipeline.publish_evaluation(err_eval_copy, pipeline.calculators)
     assert (err_metrics / "fact_episodes.parquet").is_file()
-    assert episode_is_complete(err_metrics, pipeline.calculators)
+    assert not episode_is_complete(err_metrics, pipeline.calculators)
 
     # Whereas an extraction error without extracted topics has facts=None and must NOT stamp .complete over an empty dir!
     unextracted_err = _failed_evaluation(

@@ -329,6 +329,27 @@ def unaligned_episode_facts(*, run_id: str, episode_id: int, robot_id: str, resu
     )
 
 
+def failed_episode_facts(*, run_id: str, episode_id: int, robot_id: str, result: str | None, error: Exception) -> ScopedFactTables:
+    """The invalid fact tables of an episode whose evaluation raised an unhandled exception."""
+    error_name = type(error).__name__
+    row: dict[str, object] = {
+        "run_id": run_id,
+        "episode_id": int(episode_id),
+        "robot_id": robot_id,
+        "result": result,
+        "invalid_reason": f"evaluation_error:{error_name}",
+    }
+    nullable = _fact_table(FactTable.EPISODES).null_reason_columns()
+    row["null_reason"] = _null_reason(row, nullable, codes=[f"{field}:{NullReason.EXCEPTION.value}:{error_name}" for field in nullable if row.get(field) is None])
+    return ScopedFactTables(
+        episodes=_frame([row], FactTable.EPISODES),
+        encounters=_empty_fact(FactTable.ENCOUNTERS),
+        contacts=_empty_fact(FactTable.CONTACTS),
+        pedestrians=_empty_fact(FactTable.PEDESTRIANS),
+        robots=_empty_fact(FactTable.ROBOTS),
+    )
+
+
 def _fleet_key(robot_name: str, fleet: Mapping[str, pl.DataFrame]) -> str:
     if robot_name in fleet:
         return robot_name
