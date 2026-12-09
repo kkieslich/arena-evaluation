@@ -132,6 +132,15 @@ _OPTIONS: tuple[tuple[tuple[str, ...], _OptionKwargs], ...] = (
             "help": "Serve the live dashboard of this run (arena evaluation serve) while it runs and print its URL. A dashboard of the same data root already on the port is reused, any other program there exits 2 before the sim starts.",
         },
     ),
+    (
+        ("--meta",),
+        {
+            "action": "append",
+            "default": None,
+            "metavar": "KEY=VALUE",
+            "help": "Attach structured experiment metadata (repeatable: title, project, group, purpose, target, tags=a,b, or custom scalar keys), merged over suite/contest metadata.",
+        },
+    ),
 )
 
 
@@ -192,6 +201,7 @@ def fresh_manifest(
     scale_episodes: float,
     cli_args: list[str],
     commits: dict | None = None,
+    metadata: dict[str, typing.Any] | None = None,
 ) -> Manifest:
     return Manifest(
         run_id=run_id,
@@ -223,4 +233,5 @@ def fresh_manifest(
         suite_provenance=suite_provenance,
         contest_provenance=contest_provenance,
         commits=commits,
+        metadata=metadata or None,
     )

@@ -9,6 +9,7 @@ import datetime
 import errno
 import http.server
 import json
+import math
 import os
 import pathlib
 import re
@@ -21,8 +22,10 @@ import typing
 import urllib.parse
 import urllib.request
 
-from arena_evaluation.storage.config_layout import find_rendered_reports
+from arena_evaluation.storage.config_layout import find_rendered_reports, run_reports_root
 from arena_evaluation.storage.star_schema import has_star_schema
+
+from .rerun_proxy import ControlError
 
 if typing.TYPE_CHECKING:
     from .dashboard_runtime import RuntimeBridge
@@ -51,6 +54,7 @@ OUTCOMES = {
     "5": "fatal",
 }
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+_LIVE_PREFIX_RE = re.compile(r"^/api/rerun/live/[^/]+/[^/]+")
 _WILDCARD_HOSTS = ("", "0.0.0.0", "::")
 _PAGE = pathlib.Path(__file__).with_name("dashboard.html")
 _MANIFESTS: dict[pathlib.Path, tuple[tuple[int, int], Manifest]] = {}
@@ -67,16 +71,6 @@ class RunNotFoundError(LookupError):
 
 class DashboardError(RuntimeError):
     """The dashboard server could not start."""
-
-
-class ControlError(Exception):
-    """A runtime page request answered with an HTTP error status, a message and an optional next step."""
-
-    def __init__(self, status: int, message: str, hint: str | None = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
-        self.hint = hint
 
 
 def _alive(pid: int) -> bool:
@@ -131,10 +125,135 @@ def runner_pids(path: pathlib.Path, run_id: str, running: dict[str, int] | None 
     return sorted(pids)
 
 
+def rendered_report_paths(path: pathlib.Path) -> list[str]:
+    """Rendered `report.html` paths relative to `<run_dir>/reports`."""
+    reports_dir = run_reports_root(path)
+    return [report.relative_to(reports_dir).as_posix() for report in find_rendered_reports(path)]
+
+
+def has_episode_mcap(path: pathlib.Path, episode_id: object) -> bool:
+    """True when `<run_dir>/episodes/episode_NNN/episode_NNN.mcap` exists."""
+    try:
+        num = int(str(episode_id))
+    except (TypeError, ValueError):
+        return False
+    if num < 0:
+        return False
+    name = f"episode_{num:03d}"
+    return (path / "episodes" / name / f"{name}.mcap").is_file()
+
+
+def _float_or_none(raw: object) -> float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        value = float(str(raw))
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _closed_goal_fraction(goal_dist_start: float, goal_dist_min: float) -> float:
+    if goal_dist_start <= 0.0:
+        return 0.0
+    return max(0.0, min(1.0, (goal_dist_start - goal_dist_min) / goal_dist_start))
+
+
+def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict[str, typing.Any]]:
+    """Aggregate live per-contestant KPIs from regular (non-reference) episodes in `progress.csv`."""
+    planned: dict[str, int] = {}
+    for step in manifest.steps:
+        if step.get("is_reference", False):
+            continue
+        raw_contestant = step.get("contestant")
+        name = str(raw_contestant["name"]) if isinstance(raw_contestant, dict) and "name" in raw_contestant else str(step["key"]).partition("/")[0]
+        planned[name] = planned.get(name, 0) + int(step.get("episodes_planned", 0))
+
+    by_contestant: dict[str, list[dict[str, str]]] = collections.defaultdict(list)
+    for row in rows:
+        if row.get("is_reference", "").strip().lower() == "true":
+            continue
+        name = row.get("contestant") or row.get("step_key", "").partition("/")[0]
+        if not name:
+            continue
+        planned.setdefault(name, 0)
+        by_contestant[name].append(row)
+
+    kpis: list[dict[str, typing.Any]] = []
+    for name, planned_count in planned.items():
+        c_rows = by_contestant.get(name, [])
+        n_eps = len(c_rows)
+        success = 0
+        failed = 0
+        timeouts = 0
+        goal_progress: list[float] = []
+        path_lengths: list[float] = []
+        runtimes: list[float] = []
+        rtfs: list[float] = []
+        stalls = 0
+        compromised = 0
+
+        for row in c_rows:
+            outcome = OUTCOMES.get(row.get("outcome_state", ""), row.get("outcome_state", ""))
+            if outcome == "success":
+                success += 1
+            elif outcome in ("failed", "fatal"):
+                failed += 1
+            if row.get("outcome_info", "").strip().lower() == "timeout":
+                timeouts += 1
+
+            g_start = _float_or_none(row.get("goal_dist_start"))
+            g_min = _float_or_none(row.get("goal_dist_min"))
+            if g_start is not None and g_min is not None and g_start > 0.0:
+                goal_progress.append(_closed_goal_fraction(g_start, g_min))
+
+            plen = _float_or_none(row.get("path_length"))
+            if plen is not None:
+                path_lengths.append(plen)
+
+            rt = _float_or_none(row.get("runtime_s"))
+            if rt is not None:
+                runtimes.append(rt)
+
+            rtf = _float_or_none(row.get("lockstep_rtf") if row.get("lockstep_rtf", "") != "" else row.get("rtf"))
+            if rtf is not None:
+                rtfs.append(rtf)
+
+            st = _float_or_none(row.get("lockstep_stalls") if row.get("lockstep_stalls", "") != "" else row.get("stalls"))
+            if st is not None:
+                stalls += int(st)
+
+            raw_integrity = row.get("integrity", "")
+            if raw_integrity:
+                with contextlib.suppress(ValueError, TypeError):
+                    if json.loads(raw_integrity):
+                        compromised += 1
+
+        kpis.append(
+            {
+                "contestant": name,
+                "episodes": n_eps,
+                "planned": planned_count,
+                "success": success,
+                "failed": failed,
+                "timeouts": timeouts,
+                "success_rate": round(success / n_eps, 4) if n_eps > 0 else None,
+                "mean_goal_progress": round(sum(goal_progress) / len(goal_progress), 4) if goal_progress else None,
+                "mean_path_length_m": round(sum(path_lengths) / len(path_lengths), 3) if path_lengths else None,
+                "total_path_length_m": round(sum(path_lengths), 3),
+                "mean_runtime_s": round(sum(runtimes) / len(runtimes), 3) if runtimes else None,
+                "mean_rtf": round(sum(rtfs) / len(rtfs), 3) if rtfs else None,
+                "stalls": stalls,
+                "compromised": compromised,
+            }
+        )
+    return kpis
+
+
 def run_status(path: pathlib.Path, *, running: dict[str, int] | None = None, light: bool = False) -> dict[str, typing.Any]:
     """A run's progress from its manifest, the union of its lane states and, unless light, its progress rows."""
     from .cli import _count_by_status
-    from .state import StateFile, progress_rows
+    from .state import StateFile, load_run_metadata, progress_rows
 
     manifest = load_manifest(path)
     steps = StateFile.open(path).steps
@@ -143,6 +262,7 @@ def run_status(path: pathlib.Path, *, running: dict[str, int] | None = None, lig
     pids = runner_pids(path, manifest.run_id, running)
     done = all(key in steps and steps[key].status in TERMINAL_STEPS for key in planned)
     lanes = sorted({name.split(".")[1] for pattern in ("progress.*.csv", ".benchmark_state.*.json", "runner.*.log") for name in (entry.name.lstrip(".") for entry in path.glob(pattern))})
+    reports = rendered_report_paths(path)
     return {
         "run_id": manifest.run_id,
         "run_dir": str(path),
@@ -154,6 +274,7 @@ def run_status(path: pathlib.Path, *, running: dict[str, int] | None = None, lig
         "created_at": manifest.created_at,
         "scale_episodes": manifest.scale_episodes,
         "launch_args": manifest.launch_args,
+        "metadata": load_run_metadata(path, manifest),
         "state": "completed" if done else "running" if pids else "incomplete",
         "steps_total": len(planned),
         "steps": counts | {"pending": len(planned) - sum(counts.values())},
@@ -171,7 +292,8 @@ def run_status(path: pathlib.Path, *, running: dict[str, int] | None = None, lig
         "lanes": lanes,
         "runner_pids": pids,
         "has_star_schema": has_star_schema(path),
-        "has_report": bool(find_rendered_reports(path)),
+        "has_report": bool(reports),
+        "reports": reports,
     }
 
 
@@ -204,7 +326,7 @@ def _wall(ts_iso: str) -> float | None:
 
 
 def run_detail(path: pathlib.Path, now: float | None = None) -> dict[str, typing.Any]:
-    """Everything the run page shows: status, the step grid, live lanes, episode counts, rate and ETA, recent episodes."""
+    """Everything the run page shows: status, the step grid, live lanes, KPIs, episode counts, rate and ETA, recent episodes."""
     from .state import StateFile, progress_rows
 
     now = time.time() if now is None else now
@@ -247,6 +369,7 @@ def run_detail(path: pathlib.Path, now: float | None = None) -> dict[str, typing
         "steps": {name: counts[name] for name in status["steps"]},
         "grid": grid,
         "live": live,
+        "kpis": contestant_kpis(manifest, rows),
         "episodes": {
             "logged": len(rows),
             "planned": planned_total,
@@ -262,10 +385,15 @@ def run_detail(path: pathlib.Path, now: float | None = None) -> dict[str, typing
                 "env_id": row["env_id"],
                 "episode_id": row["episode_id"],
                 "world": row["world"],
+                "seed": row.get("seed", ""),
                 "outcome": OUTCOMES.get(row["outcome_state"], row["outcome_state"]),
                 "outcome_info": row["outcome_info"],
                 "runtime_s": row["runtime_s"],
                 "error_kind": row["error_kind"],
+                "goal_dist_start": row.get("goal_dist_start", ""),
+                "goal_dist_min": row.get("goal_dist_min", ""),
+                "path_length": row.get("path_length", ""),
+                "has_mcap": has_episode_mcap(path, row.get("episode_id")),
             }
             for row in rows[-RECENT_ROWS:][::-1]
         ],
@@ -299,6 +427,7 @@ def list_runs(data_root: pathlib.Path, limit: int = 100) -> list[dict[str, typin
                     "steps_total",
                     "steps",
                     "lanes",
+                    "metadata",
                 )
             }
             | {
@@ -385,43 +514,73 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def dashboard(self) -> DashboardServer:
         return typing.cast(DashboardServer, self.server)
 
-    def log_message(self, format: str, *args: typing.Any) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
     def do_GET(self) -> None:
+        self._serve_get_or_head(head_only=False)
+
+    def do_HEAD(self) -> None:
+        self._serve_get_or_head(head_only=True)
+
+    def do_OPTIONS(self) -> None:
+        target = urllib.parse.urlsplit(self.path)
+        parts = [urllib.parse.unquote(part) for part in target.path.split("/") if part]
+        try:
+            if len(parts) >= 5 and parts[:3] == ["api", "rerun", "live"]:
+                self._rerun_live(target, parts[3:])
+            else:
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+        except ControlError as exc:
+            self._json({"error": exc.message, "hint": exc.hint}, exc.status)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _serve_get_or_head(self, *, head_only: bool) -> None:
         target = urllib.parse.urlsplit(self.path)
         parts = [urllib.parse.unquote(part) for part in target.path.split("/") if part]
         query = urllib.parse.parse_qs(target.query)
         try:
             if not parts or parts[0] in ("runs", "runtime"):
-                self._send(200, "text/html; charset=utf-8", _PAGE.read_bytes())
+                self._send(200, "text/html; charset=utf-8", _PAGE.read_bytes(), head_only=head_only)
             elif parts == ["api", "identity"]:
-                self._json(self.dashboard.identity())
+                self._json(self.dashboard.identity(), head_only=head_only)
             elif parts == ["api", "runs"]:
                 self._json(
                     {
                         "data_root": str(self.dashboard.data_root),
                         "runs": list_runs(self.dashboard.data_root),
-                    }
+                    },
+                    head_only=head_only,
                 )
             elif len(parts) >= 3 and parts[:2] == ["api", "runs"]:
-                self._run(self.dashboard.run_dir(parts[2]), parts[3:], query)
+                self._run(self.dashboard.run_dir(parts[2]), parts[3:], query, head_only=head_only)
+            elif parts[:3] == ["api", "rerun", "viewer"]:
+                self._rerun_viewer(target, parts[3:], head_only=head_only)
+            elif len(parts) >= 5 and parts[:3] == ["api", "rerun", "live"]:
+                self._rerun_live(target, parts[3:])
             elif parts[:2] == ["api", "runtime"]:
-                self._runtime_get(parts[2:], query)
+                self._runtime_get(parts[2:], query, head_only=head_only)
             else:
-                self._json({"error": f"no endpoint {target.path}"}, 404)
+                self._json({"error": f"no endpoint {target.path}"}, 404, head_only=head_only)
         except ControlError as exc:
-            self._json({"error": exc.message, "hint": exc.hint}, exc.status)
+            self._json({"error": exc.message, "hint": exc.hint}, exc.status, head_only=head_only)
         except RunNotFoundError as exc:
-            self._json({"error": str(exc)}, 404)
+            self._json({"error": str(exc)}, 404, head_only=head_only)
         except RunStatusError as exc:
-            self._json({"error": str(exc)}, 409)
+            self._json({"error": str(exc)}, 409, head_only=head_only)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
     def do_POST(self) -> None:
-        parts = [urllib.parse.unquote(part) for part in urllib.parse.urlsplit(self.path).path.split("/") if part]
+        target = urllib.parse.urlsplit(self.path)
+        parts = [urllib.parse.unquote(part) for part in target.path.split("/") if part]
         try:
+            if len(parts) >= 5 and parts[:3] == ["api", "rerun", "live"]:
+                self._rerun_live(target, parts[3:])
+                return
             if self.headers.get(CONTROL_HEADER) != "1":
                 raise ControlError(
                     403,
@@ -431,9 +590,52 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY_BYTES:
                 raise ControlError(413, f"request body over {MAX_BODY_BYTES} bytes")
-            body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            except json.JSONDecodeError as exc:
+                self._json({"error": f"the request body is not JSON: {exc}"}, 400)
+                return
             if not isinstance(body, dict):
                 raise ControlError(400, "the request body must be a JSON object")
+
+            if len(parts) == 4 and parts[:2] == ["api", "runs"] and parts[3] == "meta":
+                from .state import save_run_metadata
+
+                run_path = self.dashboard.run_dir(parts[2])
+                try:
+                    saved = save_run_metadata(run_path, body)
+                except ValueError as exc:
+                    raise ControlError(400, str(exc)) from exc
+                self._json({"run_id": run_path.name, "metadata": saved})
+                return
+            if len(parts) == 6 and parts[:2] == ["api", "runs"] and parts[3] == "episodes" and parts[5] == "replay":
+                from .rerun_proxy import prepare_episode_replay
+
+                self._json(prepare_episode_replay(self.dashboard.run_dir(parts[2]), parts[4]))
+                return
+            if len(parts) == 4 and parts[:2] == ["api", "runs"] and parts[3] == "live-view":
+                from .rerun_proxy import start_live_view_payload
+
+                self.dashboard.run_dir(parts[2])
+                self._json(start_live_view_payload(body))
+                return
+            if len(parts) == 5 and parts[:2] == ["api", "runs"] and parts[3:] == ["live-view", "stop"]:
+                from .rerun_proxy import stop_live_view_payload
+
+                self.dashboard.run_dir(parts[2])
+                self._json(stop_live_view_payload(body))
+                return
+            if parts == ["api", "rerun", "live-view"]:
+                from .rerun_proxy import start_live_view_payload
+
+                self._json(start_live_view_payload(body))
+                return
+            if parts == ["api", "rerun", "live-view", "stop"]:
+                from .rerun_proxy import stop_live_view_payload
+
+                self._json(stop_live_view_payload(body))
+                return
+
             bridge = self._bridge()
             if parts == ["api", "runs"]:
                 self._json(bridge.start_benchmark(self.dashboard.data_root, body))
@@ -451,10 +653,50 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._json({"error": exc.message, "hint": exc.hint}, exc.status)
         except RunNotFoundError as exc:
             self._json({"error": str(exc)}, 404)
-        except ValueError as exc:
-            self._json({"error": f"the request body is not JSON: {exc}"}, 400)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _rerun_viewer(self, target: urllib.parse.SplitResult, subparts: list[str], *, head_only: bool) -> None:
+        from .rerun_proxy import proxy_viewer_asset, viewer_error_html
+
+        if not subparts and not target.path.endswith("/"):
+            location = "viewer/" + (f"?{target.query}" if target.query else "")
+            self.send_response(307)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        try:
+            proxy_viewer_asset(self, subparts, head_only=head_only)
+        except ControlError as exc:
+            accept = self.headers.get("Accept") or ""
+            if "text/html" in accept and subparts in ([], ["index.html"]):
+                self._send(exc.status, "text/html; charset=utf-8", viewer_error_html(exc.message, exc.hint), head_only=head_only)
+                return
+            raise
+
+    def _rerun_live(self, target: urllib.parse.SplitResult, rest: list[str]) -> None:
+        from .rerun_proxy import parse_domain_id, parse_env_id, relay_live_grpc
+
+        domain_id = parse_domain_id(rest[0])
+        env_id = parse_env_id(rest[1])
+        stripped = _LIVE_PREFIX_RE.sub("", target.path) or "/"
+        if not stripped.startswith("/"):
+            stripped = f"/{stripped}"
+        if target.query:
+            stripped = f"{stripped}?{target.query}"
+        relay_live_grpc(self, domain_id, env_id, stripped, self.dashboard.stopping)
+
+    def _report_file(self, run_dir: pathlib.Path, subparts: list[str], *, head_only: bool) -> None:
+        from .rerun_proxy import guess_content_type, stream_file_with_range
+
+        if not subparts or any(seg in ("", ".", "..") or "/" in seg or "\\" in seg or "\x00" in seg for seg in subparts):
+            raise ControlError(404, "invalid report asset path")
+        reports_root = run_reports_root(run_dir).resolve()
+        candidate = (reports_root / pathlib.Path(*subparts)).resolve()
+        if not reports_root.is_dir() or not candidate.is_relative_to(reports_root) or not candidate.is_file():
+            raise ControlError(404, f"no report file {'/'.join(subparts)!r} in run {run_dir.name!r}")
+        stream_file_with_range(self, candidate, guess_content_type(candidate.name), head_only=head_only)
 
     def _bridge(self) -> RuntimeBridge:
         if self.dashboard.runtime is None:
@@ -465,26 +707,26 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             )
         return self.dashboard.runtime
 
-    def _runtime_get(self, rest: list[str], query: dict[str, list[str]]) -> None:
+    def _runtime_get(self, rest: list[str], query: dict[str, list[str]], *, head_only: bool = False) -> None:
         bridge = self._bridge()
         if not rest:
-            self._json(bridge.snapshot())
+            self._json(bridge.snapshot(), head_only=head_only)
         elif rest == ["options"]:
-            self._json(bridge.options())
+            self._json(bridge.options(), head_only=head_only)
         elif rest == ["catalog"]:
-            self._json(bridge.catalog(query.get("kind", [""])[0], query.get("world", [""])[0]))
+            self._json(bridge.catalog(query.get("kind", [""])[0], query.get("world", [""])[0]), head_only=head_only)
         elif len(rest) == 3 and rest[0] == "envs" and rest[2] == "camera.png":
-            self._send(200, "image/png", bridge.camera(_env_id(rest[1])))
+            self._send(200, "image/png", bridge.camera(_env_id(rest[1])), head_only=head_only)
         elif len(rest) == 3 and rest[0] == "envs" and rest[2] == "task":
-            self._json(bridge.env_task(_env_id(rest[1])))
+            self._json(bridge.env_task(_env_id(rest[1])), head_only=head_only)
         else:
             raise ControlError(404, f"no runtime endpoint {'/'.join(rest)}")
 
-    def _run(self, path: pathlib.Path, rest: list[str], query: dict[str, list[str]]) -> None:
+    def _run(self, path: pathlib.Path, rest: list[str], query: dict[str, list[str]], *, head_only: bool = False) -> None:
         if not rest:
-            self._json(run_detail(path))
+            self._json(run_detail(path), head_only=head_only)
         elif rest == ["live"]:
-            self._json({"now": time.time(), "live": live_lanes(path)})
+            self._json({"now": time.time(), "live": live_lanes(path)}, head_only=head_only)
         elif rest == ["progress"]:
             from .state import progress_rows
 
@@ -492,20 +734,31 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if "step" in query:
                 rows = [row for row in rows if row["step_key"] == query["step"][0]]
             last = _int(query, "last", 200)
-            self._json({"n_rows": len(rows), "rows": rows[-last:]})
+            sliced = [row | {"has_mcap": has_episode_mcap(path, row.get("episode_id"))} for row in rows[-last:]]
+            self._json({"n_rows": len(rows), "rows": sliced}, head_only=head_only)
         elif rest == ["log"]:
-            self._json({"logs": log_tail(path, _int(query, "tail", 200))})
+            self._json({"logs": log_tail(path, _int(query, "tail", 200))}, head_only=head_only)
         elif rest == ["events"]:
-            self._events(path)
-        else:
-            self._json({"error": f"no endpoint {'/'.join(rest)} on a run"}, 404)
+            self._events(path, head_only=head_only)
+        elif len(rest) >= 2 and rest[0] == "reports":
+            self._report_file(path, rest[1:], head_only=head_only)
+        elif len(rest) == 3 and rest[0] == "episodes" and rest[2] == "replay.rrd":
+            from .rerun_proxy import convert_episode_rrd, resolve_episode_dir, stream_file_with_range
 
-    def _events(self, path: pathlib.Path) -> None:
+            ep_dir = resolve_episode_dir(path, rest[1])
+            rrd = convert_episode_rrd(ep_dir)
+            stream_file_with_range(self, rrd, "application/octet-stream", head_only=head_only)
+        else:
+            self._json({"error": f"no endpoint {'/'.join(rest)} on a run"}, 404, head_only=head_only)
+
+    def _events(self, path: pathlib.Path, *, head_only: bool = False) -> None:
         last_live, last_run = _signature(path)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
+        if head_only:
+            return
         sent = time.monotonic()
         while not self.dashboard.stopping.wait(EVENT_POLL_S):
             live, run = _signature(path)
@@ -527,16 +780,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
             sent = time.monotonic()
 
-    def _json(self, body: object, code: int = 200) -> None:
-        self._send(code, "application/json", json.dumps(body, default=str).encode())
+    def _json(self, body: object, code: int = 200, *, head_only: bool = False) -> None:
+        self._send(code, "application/json", json.dumps(body, default=str).encode(), head_only=head_only)
 
-    def _send(self, code: int, content_type: str, body: bytes) -> None:
+    def _send(self, code: int, content_type: str, body: bytes, *, head_only: bool = False) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
 
 def _env_id(text: str) -> int:

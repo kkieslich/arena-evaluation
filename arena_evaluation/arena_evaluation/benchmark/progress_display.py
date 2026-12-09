@@ -30,6 +30,13 @@ _log = logging.getLogger(__name__)
 LIVE_HEARTBEAT_S = 2.0
 
 
+def _ros_domain_id() -> int:
+    try:
+        return int(os.environ.get("ROS_DOMAIN_ID", "0"))
+    except ValueError:
+        return 0
+
+
 class BenchmarkProgressDisplay:
     """Live interactive terminal progress display for Arena Benchmark Runner."""
 
@@ -73,6 +80,7 @@ class BenchmarkProgressDisplay:
                 {
                     "slot": index,
                     "env_id": info["env_id"],
+                    "ns": info.get("ns") or (f"/env_{info['env_id']}" if info.get("env_id") is not None else None),
                     "contestant": info["contestant"],
                     "stage": info["stage"],
                     "step_key": info["step_key"],
@@ -94,6 +102,7 @@ class BenchmarkProgressDisplay:
         return {
             "run_id": self.run_id,
             "lane": self.lane,
+            "ros_domain_id": _ros_domain_id(),
             "pid": os.getpid(),
             "updated_at": time.time(),
             "started_at": self.wall_start,
@@ -193,10 +202,12 @@ class BenchmarkProgressDisplay:
         ep_total: int,
         state: str = "RUNNING",
         sim_start: float | None = None,
+        ns: str | None = None,
     ):
         with self._lock:
             self.active_slots[slot_index] = {
                 "env_id": env_id,
+                "ns": ns or (f"/env_{env_id}" if env_id is not None else None),
                 "contestant": contestant,
                 "stage": stage,
                 "step_key": step_key,

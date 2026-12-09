@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import http.client
 import json
 import logging
 import os
@@ -176,7 +177,9 @@ def _free_port() -> int:
 
 def test_progress_display_writes_live_slots_and_a_finished_snapshot(
     tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
+    monkeypatch.setenv("ROS_DOMAIN_ID", "17")
     live = tmp_path / "live.p1.json"
     display = BenchmarkProgressDisplay(
         "t",
@@ -204,11 +207,12 @@ def test_progress_display_writes_live_slots_and_a_finished_snapshot(
         cleared = json.loads(live.read_text())
     finished = json.loads(live.read_text())
 
-    assert running["lane"] == "p1" and running["pid"] == os.getpid() and running["sim_time"] == 42.0 and not running["finished"]
+    assert running["lane"] == "p1" and running["ros_domain_id"] == 17 and running["pid"] == os.getpid() and running["sim_time"] == 42.0 and not running["finished"]
     assert running["slots"] == [
         {
             "slot": 0,
             "env_id": 3,
+            "ns": "/env_3",
             "contestant": "dwb",
             "stage": "s1",
             "step_key": "dwb/s1",
@@ -468,3 +472,490 @@ def test_runner_viz_on_a_foreign_port_exits_2_before_creating_the_run(tmp_path: 
         )
     assert f"--viz: port {port} is held by another program" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
+
+
+def _post_json(srv: dashboard.DashboardServer, path: str, body: object, *, control_header: bool = True) -> tuple[int, dict]:
+    headers = {"Content-Type": "application/json"}
+    if control_header:
+        headers["X-Arena-Dashboard"] = "1"
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{srv.server_address[1]}{path}",
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
+def test_post_run_meta_persists_sidecar_without_runtime_or_manifest_mutation(
+    server: dashboard.DashboardServer,
+    run_dir: RunDir,
+):
+    manifest_path = run_dir.path / "manifest.yaml"
+    manifest_before = manifest_path.read_bytes()
+
+    forged_code, forged = _post_json(server, f"/api/runs/{RUN_ID}/meta", {"title": "No Header"}, control_header=False)
+    assert forged_code == 403 and "X-Arena-Dashboard" in forged["error"]
+
+    bad_code, bad = _post_json(server, f"/api/runs/{RUN_ID}/meta", {"title": ["bad"]})
+    assert bad_code == 400 and "metadata.title" in bad["error"]
+
+    code, res = _post_json(
+        server,
+        f"/api/runs/{RUN_ID}/meta",
+        {
+            "title": "FlowEdit Dense Crowd Gate",
+            "project": "FLOWEDIT",
+            "group": "G2.2",
+            "purpose": "Evaluate FlowEdit social trajectory smoothness",
+            "target": "Table II",
+            "tags": ["stage2", "social"],
+        },
+    )
+    assert code == 200
+    expected_meta = {
+        "title": "FlowEdit Dense Crowd Gate",
+        "project": "FLOWEDIT",
+        "group": "G2.2",
+        "purpose": "Evaluate FlowEdit social trajectory smoothness",
+        "target": "Table II",
+        "tags": ["stage2", "social"],
+    }
+    assert res == {"run_id": RUN_ID, "metadata": expected_meta}
+    assert manifest_path.read_bytes() == manifest_before
+    assert (run_dir.path / "metadata.yaml").is_file()
+
+    listed = json.loads(_get(server, "/api/runs")[1])["runs"]
+    assert listed[0]["metadata"] == expected_meta
+    detail = json.loads(_get(server, f"/api/runs/{RUN_ID}")[1])
+    assert detail["metadata"] == expected_meta
+
+
+def test_live_contestant_kpis_mcap_detection_and_reference_separation(
+    tmp_path: pathlib.Path,
+):
+    from arena_evaluation.benchmark.lockstep import LockstepSummary
+    from arena_evaluation.benchmark.state import ProgressLog
+
+    stage = {"name": "s1", "episodes": 3, "robot": "jackal", "map": "map_empty"}
+    manifest = Manifest(
+        run_id="kpi-run",
+        created_at=datetime.datetime.now(tz=datetime.UTC).isoformat(),
+        arena_git_sha=None,
+        arena_git_dirty=False,
+        cli_args=[],
+        env_n=2,
+        headless=True,
+        config_hash="1" * 40,
+        simulator="flatsim",
+        scale_episodes=1.0,
+        suite_name="basic",
+        contest_name="basic",
+        suite={"stages": [stage]},
+        contest=[{"name": "dwb"}, {"name": "mppi"}],
+        steps=[
+            {"key": "dwb/s1", "contestant": {"name": "dwb"}, "stage": stage, "episodes_planned": 3, "is_reference": False},
+            {"key": "dwb/s1@unobstructed_robot", "contestant": {"name": "dwb"}, "stage": stage, "episodes_planned": 3, "is_reference": True, "reference_type": "unobstructed_robot"},
+            {"key": "mppi/s1", "contestant": {"name": "mppi"}, "stage": stage, "episodes_planned": 3, "is_reference": False},
+        ],
+    )
+    run = RunDir.create(tmp_path, "kpi-run", manifest)
+
+    ep0_dir = run.path / "episodes" / "episode_000"
+    ep0_dir.mkdir(parents=True)
+    (ep0_dir / "episode_000.mcap").write_bytes(b"MCAP0")
+
+    now = datetime.datetime.now(tz=datetime.UTC)
+    rec_ok = types.SimpleNamespace(
+        world="map_empty",
+        seed=10,
+        modes=encode_modes({"robots": ["random"], "obstacles": ["random"], "modules": []}),
+        robots=["jackal"],
+        outcome_state=2,
+        outcome_info="goal_reached",
+        params=[],
+        goal_dist_start=10.0,
+        goal_dist_min=0.0,
+        path_length=12.0,
+        integrity=[],
+    )
+    rec_timeout = types.SimpleNamespace(
+        world="map_empty",
+        seed=11,
+        modes=encode_modes({"robots": ["random"], "obstacles": ["random"], "modules": []}),
+        robots=["jackal"],
+        outcome_state=3,
+        outcome_info="timeout",
+        params=[],
+        goal_dist_start=10.0,
+        goal_dist_min=5.0,
+        path_length=6.0,
+        integrity=["odom_jump"],
+    )
+    ls = LockstepSummary(active=True, ticks=100, stalls=2, max_stall_s=1.2, rtf=1.5, beats=100, beats_due=100, channels=("planner/dwb",))
+    run.progress.append(
+        ts_iso=(now - datetime.timedelta(seconds=20)).isoformat(),
+        run_id="kpi-run",
+        step_key="dwb/s1",
+        contestant="dwb",
+        stage="s1",
+        env_id=0,
+        episode_id=0,
+        episode_record=rec_ok,
+        started_at=0.0,
+        ended_at=5.0,
+        lockstep=ls,
+    )
+    run.progress.append(
+        ts_iso=(now - datetime.timedelta(seconds=10)).isoformat(),
+        run_id="kpi-run",
+        step_key="dwb/s1",
+        contestant="dwb",
+        stage="s1",
+        env_id=0,
+        episode_id=1,
+        episode_record=rec_timeout,
+        started_at=5.0,
+        ended_at=15.0,
+        lockstep=ls,
+    )
+    run.progress.append(
+        ts_iso=(now - datetime.timedelta(seconds=5)).isoformat(),
+        run_id="kpi-run",
+        step_key="dwb/s1@unobstructed_robot",
+        contestant="dwb",
+        stage="s1",
+        env_id=0,
+        episode_id=2,
+        episode_record=rec_ok,
+        started_at=15.0,
+        ended_at=18.0,
+        is_reference=True,
+        reference_type="unobstructed_robot",
+    )
+    run.progress.close()
+    assert isinstance(run.progress, ProgressLog)
+
+    detail = dashboard.run_detail(run.path)
+    kpis = {entry["contestant"]: entry for entry in detail["kpis"]}
+    assert set(kpis) == {"dwb", "mppi"}
+    assert kpis["dwb"] == {
+        "contestant": "dwb",
+        "episodes": 2,
+        "planned": 3,
+        "success": 1,
+        "failed": 1,
+        "timeouts": 1,
+        "success_rate": 0.5,
+        "mean_goal_progress": 0.75,
+        "mean_path_length_m": 9.0,
+        "total_path_length_m": 18.0,
+        "mean_runtime_s": 7.5,
+        "mean_rtf": 1.5,
+        "stalls": 4,
+        "compromised": 1,
+    }
+    assert kpis["mppi"]["episodes"] == 0 and kpis["mppi"]["planned"] == 3 and kpis["mppi"]["success_rate"] is None
+    by_ep = {row["episode_id"]: row for row in detail["recent"]}
+    assert by_ep["0"]["has_mcap"] is True and by_ep["1"]["has_mcap"] is False
+    assert dashboard.has_episode_mcap(run.path, "not-a-number") is False
+
+
+def test_reports_serving_and_path_traversal_protection(
+    server: dashboard.DashboardServer,
+    run_dir: RunDir,
+):
+    report_dir = run_dir.path / "reports" / "star_default"
+    plots_dir = report_dir / "plots"
+    plots_dir.mkdir(parents=True)
+    (report_dir / "report.html").write_text("<html><body>Star Report</body></html>", encoding="utf-8")
+    (plots_dir / "summary.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    (run_dir.path / "outside_secret.txt").write_text("secret", encoding="utf-8")
+    escape_link = report_dir / "escape.yaml"
+    escape_link.symlink_to(run_dir.path / "manifest.yaml")
+
+    detail = json.loads(_get(server, f"/api/runs/{RUN_ID}")[1])
+    assert detail["reports"] == ["star_default/report.html"]
+    assert detail["has_report"] is True
+
+    code, html_bytes = _get(server, f"/api/runs/{RUN_ID}/reports/star_default/report.html")
+    assert code == 200 and b"Star Report" in html_bytes
+
+    p_code, png_bytes = _get(server, f"/api/runs/{RUN_ID}/reports/star_default/plots/summary.png")
+    assert p_code == 200 and png_bytes.startswith(b"\x89PNG")
+
+    for bad_subpath in (
+        "../manifest.yaml",
+        "..%2Fmanifest.yaml",
+        "star_default/../../outside_secret.txt",
+        "star_default/..%2F..%2Fmanifest.yaml",
+        "star_default/escape.yaml",
+    ):
+        t_code, _ = _get(server, f"/api/runs/{RUN_ID}/reports/{bad_subpath}")
+        assert t_code == 404, bad_subpath
+
+
+def test_episode_replay_conversion_and_byte_range_streaming(
+    server: dashboard.DashboardServer,
+    run_dir: RunDir,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    ep_dir = run_dir.path / "episodes" / "episode_000"
+    ep_dir.mkdir(parents=True)
+    payload = b"RRD2-FAKE-RECORDING-STREAM-0123456789ABCDEF"
+    rrd_file = ep_dir / "episode_000.rrd"
+
+    fake_mod = types.ModuleType("rerun_utils.mcap_replay")
+    calls: list[pathlib.Path] = []
+
+    def _fake_ensure(target_dir: pathlib.Path) -> pathlib.Path:
+        calls.append(pathlib.Path(target_dir))
+        rrd_file.write_bytes(payload)
+        return rrd_file
+
+    fake_mod.ensure_episode_rrd = _fake_ensure  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rerun_utils", types.ModuleType("rerun_utils"))
+    monkeypatch.setitem(sys.modules, "rerun_utils.mcap_replay", fake_mod)
+
+    post_code, post_res = _post_json(server, f"/api/runs/{RUN_ID}/episodes/0/replay", {})
+    assert post_code == 200
+    assert post_res["rrd_path"] == f"/api/runs/{RUN_ID}/episodes/0/replay.rrd"
+    assert post_res["viewer_path"] == "/api/rerun/viewer/"
+    assert calls == [ep_dir.resolve()]
+
+    base_url = f"http://127.0.0.1:{server.server_address[1]}/api/runs/{RUN_ID}/episodes/0/replay.rrd"
+    with urllib.request.urlopen(base_url, timeout=5) as resp:
+        assert resp.status == 200
+        assert resp.headers.get("Content-Type") == "application/octet-stream"
+        assert resp.headers.get("Accept-Ranges") == "bytes"
+        assert resp.read() == payload
+
+    head_req = urllib.request.Request(base_url, method="HEAD")
+    with urllib.request.urlopen(head_req, timeout=5) as resp:
+        assert resp.status == 200
+        assert int(resp.headers.get("Content-Length") or 0) == len(payload)
+        assert resp.read() == b""
+
+    range_req = urllib.request.Request(base_url, headers={"Range": "bytes=5-18"})
+    with urllib.request.urlopen(range_req, timeout=5) as resp:
+        assert resp.status == 206
+        assert resp.headers.get("Content-Range") == f"bytes 5-18/{len(payload)}"
+        assert resp.read() == payload[5:19]
+
+    bad_range = urllib.request.Request(base_url, headers={"Range": f"bytes={len(payload) + 10}-{len(payload) + 20}"})
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(bad_range, timeout=5)
+    assert exc_info.value.code == 416
+
+
+def test_rerun_viewer_static_proxy_and_missing_sdk_409(
+    server: dashboard.DashboardServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import http.server as std_http
+
+    from arena_evaluation.benchmark import rerun_proxy
+
+    class _StubViewerHandler(std_http.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.path in ("/", "/index.html"):
+                body = b"<!doctype html><html><head><link href=\"https://fonts.googleapis.com/css2?family=Inter\" rel=\"stylesheet\"><script src=\"re_viewer.js\"></script></head><body>viewer</body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/re_viewer_bg.wasm":
+                wasm = b"\x00asm\x01\x00\x00\x00"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/wasm")
+                self.send_header("Content-Length", str(len(wasm)))
+                self.end_headers()
+                self.wfile.write(wasm)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_HEAD(self) -> None:
+            if self.path == "/re_viewer_bg.wasm":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/wasm")
+                self.send_header("Content-Length", "8")
+                self.end_headers()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    stub_srv = std_http.ThreadingHTTPServer(("127.0.0.1", 0), _StubViewerHandler)
+    t = threading.Thread(target=stub_srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        monkeypatch.setattr(rerun_proxy, "_VIEWER_PORT", stub_srv.server_address[1])
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        try:
+            conn.request("GET", "/api/rerun/viewer")
+            redir_bare = conn.getresponse()
+            redir_bare.read()
+            assert redir_bare.status == 307
+            assert redir_bare.getheader("Location") == "viewer/"
+
+            conn.request("GET", "/api/rerun/viewer?url=test")
+            redir_q = conn.getresponse()
+            redir_q.read()
+            assert redir_q.status == 307
+            assert redir_q.getheader("Location") == "viewer/?url=test"
+        finally:
+            conn.close()
+
+        code, index_html = _get(server, "/api/rerun/viewer?url=test")
+        assert code == 200
+        assert b"re_viewer.js" in index_html
+        assert b"fonts.googleapis.com" not in index_html
+
+        wasm_url = f"http://127.0.0.1:{server.server_address[1]}/api/rerun/viewer/re_viewer_bg.wasm"
+        with urllib.request.urlopen(wasm_url, timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.headers.get("Content-Type") == "application/wasm"
+            assert resp.read() == b"\x00asm\x01\x00\x00\x00"
+    finally:
+        stub_srv.shutdown()
+        stub_srv.server_close()
+
+    monkeypatch.setattr(rerun_proxy, "_VIEWER_PORT", None)
+    monkeypatch.setitem(sys.modules, "rerun", None)
+    err_code, err_body = _get(server, "/api/rerun/viewer/")
+    assert err_code == 409 and "rerun-sdk" in json.loads(err_body)["error"]
+
+    html_req = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_address[1]}/api/rerun/viewer/",
+        headers={"Accept": "text/html"},
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        urllib.request.urlopen(html_req, timeout=5)
+    assert exc_info.value.code == 409
+    assert b"Rerun Viewer Unavailable" in exc_info.value.read()
+
+
+def test_live_view_start_stop_and_ssrf_safe_grpc_web_streaming_relay(
+    server: dashboard.DashboardServer,
+    run_dir: RunDir,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    assert run_dir.path.is_dir()
+    received: dict[str, object] = {}
+
+    def _grpc_upstream(listener: socket.socket) -> None:
+        conn_sock, _ = listener.accept()
+        with conn_sock:
+            raw = b""
+            while b"\r\n\r\n" not in raw:
+                chunk = conn_sock.recv(4096)
+                if not chunk:
+                    return
+                raw += chunk
+            head_bytes, rest = raw.split(b"\r\n\r\n", 1)
+            lines = head_bytes.decode("latin-1").split("\r\n")
+            received["request_line"] = lines[0]
+            hdrs = {k.lower(): v for line in lines[1:] if ": " in line for k, v in [line.split(": ", 1)]}
+            body_len = int(hdrs.get("content-length", "0"))
+            while len(rest) < body_len:
+                more = conn_sock.recv(4096)
+                if not more:
+                    break
+                rest += more
+            received["content_type"] = hdrs.get("content-type")
+            received["body"] = rest[:body_len]
+
+            conn_sock.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/grpc-web+proto\r\nTransfer-Encoding: chunked\r\n\r\n")
+            frame1 = b"\x00\x00\x00\x00\x05hello"
+            trailer = b"\x80\x00\x00\x00\x0fgrpc-status: 0\r\n"
+            for frame in (frame1, trailer):
+                conn_sock.sendall(f"{len(frame):x}\r\n".encode("ascii") + frame + b"\r\n")
+                time.sleep(0.02)
+            conn_sock.sendall(b"0\r\n\r\n")
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(2)
+    upstream_grpc_port = listener.getsockname()[1]
+    upstream_thread = threading.Thread(target=_grpc_upstream, args=(listener,), daemon=True)
+    upstream_thread.start()
+
+    views_state: dict[tuple[int, int], types.SimpleNamespace] = {}
+    fake_views = types.ModuleType("rerun_utils.views")
+
+    def _spawn(env_id: int, ns: str, web_port: int = 0, grpc_port: int = 0, *, domain_id: int = 0) -> types.SimpleNamespace:
+        assert web_port == 0 and grpc_port == 0
+        v = types.SimpleNamespace(env_id=env_id, ns=ns, domain_id=domain_id, web_port=19090, grpc_port=upstream_grpc_port, pid=999, alive=True)
+        views_state[(domain_id, env_id)] = v
+        return v
+
+    def _load(env_id: int, *, domain_id: int = 0) -> types.SimpleNamespace | None:
+        return views_state.get((domain_id, env_id))
+
+    def _stop(env_id: int, *, domain_id: int = 0) -> bool:
+        return views_state.pop((domain_id, env_id), None) is not None
+
+    fake_views.spawn = _spawn  # type: ignore[attr-defined]
+    fake_views.load = _load  # type: ignore[attr-defined]
+    fake_views.stop = _stop  # type: ignore[attr-defined]
+    fake_pkg = types.ModuleType("rerun_utils")
+    fake_pkg.views = fake_views  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "rerun_utils", fake_pkg)
+    monkeypatch.setitem(sys.modules, "rerun_utils.views", fake_views)
+
+    try:
+        unregistered_code, _ = _get(server, "/api/rerun/live/7/3/proxy")
+        assert unregistered_code == 404
+        bad_dom_code, _ = _get(server, "/api/rerun/live/999/3/proxy")
+        assert bad_dom_code == 400
+        ssrf_attempt_code, _ = _get(server, "/api/rerun/live/127.0.0.1:22/3/proxy")
+        assert ssrf_attempt_code == 400
+
+        start_code, started = _post_json(
+            server,
+            f"/api/runs/{RUN_ID}/live-view",
+            {"env_id": 3, "ros_domain_id": 7, "ns": "/env_3"},
+        )
+        assert start_code == 200
+        assert started == {
+            "domain_id": 7,
+            "env_id": 3,
+            "grpc_port": upstream_grpc_port,
+            "web_port": 19090,
+            "proxy_path": "/api/rerun/live/7/3/proxy",
+            "viewer_path": "/api/rerun/viewer/",
+        }
+
+        grpc_req = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_address[1]}/api/rerun/live/7/3/rerun.sdk_comms.v1alpha1.MessageProxyService/ReadMessages",
+            data=b"\x00\x00\x00\x00\x02\x08\x01",
+            headers={"Content-Type": "application/grpc-web+proto", "X-Grpc-Web": "1"},
+            method="POST",
+        )
+        with urllib.request.urlopen(grpc_req, timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.headers.get("Content-Type") == "application/grpc-web+proto"
+            streamed = resp.read()
+        assert streamed == b"\x00\x00\x00\x00\x05hello\x80\x00\x00\x00\x0fgrpc-status: 0\r\n"
+        assert received["request_line"] == "POST /rerun.sdk_comms.v1alpha1.MessageProxyService/ReadMessages HTTP/1.1"
+        assert received["content_type"] == "application/grpc-web+proto"
+        assert received["body"] == b"\x00\x00\x00\x00\x02\x08\x01"
+
+        stop_code, stopped = _post_json(
+            server,
+            f"/api/runs/{RUN_ID}/live-view/stop",
+            {"env_id": 3, "ros_domain_id": 7},
+        )
+        assert stop_code == 200 and stopped == {"domain_id": 7, "env_id": 3, "stopped": True}
+        after_stop_code, _ = _get(server, "/api/rerun/live/7/3/proxy")
+        assert after_stop_code == 404
+    finally:
+        listener.close()

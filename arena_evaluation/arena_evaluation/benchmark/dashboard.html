@@ -324,6 +324,51 @@ dialog.box .row { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .chipbtn[aria-pressed="true"] { color: var(--ink); background: var(--sunk); border-color: var(--accent); }
 .steperr { margin: 0 0 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
 
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 16px; }
+.toolbar input[type="search"] { flex: 1 1 220px; min-width: 180px; }
+.toolbar select { min-width: 136px; }
+.toolbar .count-note { color: var(--muted); font-size: 12.5px; margin-left: auto; white-space: nowrap; }
+.meta-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; margin-top: 4px; }
+.mpill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 500; line-height: 1.5; white-space: nowrap; background: var(--sunk); color: var(--ink); border: 1px solid var(--line); }
+.mpill.proj { color: var(--acc-ink); background: var(--acc-bg); border-color: color-mix(in oklab, var(--accent) 30%, transparent); font-weight: 600; }
+.mpill.grp { color: color-mix(in oklab, var(--partial) 82%, var(--ink)); background: color-mix(in oklab, var(--partial) 14%, var(--surface)); border-color: color-mix(in oklab, var(--partial) 30%, transparent); }
+.mpill.tgt { color: color-mix(in oklab, var(--ok) 85%, var(--ink)); background: color-mix(in oklab, var(--ok) 13%, var(--surface)); border-color: color-mix(in oklab, var(--ok) 28%, transparent); }
+.mpill.mach { font-family: var(--mono); font-size: 11px; }
+.mtag { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; color: var(--muted); background: color-mix(in oklab, var(--sunk) 80%, var(--surface)); border: 1px solid var(--line); white-space: nowrap; }
+.purpose-line { color: var(--ink); opacity: .86; font-size: 13px; margin-top: 3px; overflow-wrap: anywhere; }
+.purpose-callout { margin-top: 10px; padding: 9px 13px; border-left: 3px solid var(--accent); border-radius: 6px 8px 8px 6px; background: color-mix(in oklab, var(--accent) 8%, var(--sunk)); color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+.grp-block + .grp-block { margin-top: 20px; }
+.grp-head { display: flex; align-items: center; gap: 8px; padding: 6px 2px 10px; font: 600 14px/1.3 var(--sans); color: var(--ink); border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.grp-head small { font-weight: 400; color: var(--muted); font-size: 12.5px; }
+.dlg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.tile-live { position: absolute; top: 3px; right: 3px; padding: 1px 5px; font: 600 9.5px/1.3 var(--sans); border-radius: 5px; border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent); background: var(--surface); color: var(--accent); cursor: pointer; z-index: 2; }
+.tile-live:hover { background: var(--accent); color: var(--on-accent); }
+.live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 5px; vertical-align: middle; animation: pulse 2s infinite; }
+
+.cockpit { display: contents; }
+.cockpit-left { display: contents; }
+.vpane { display: flex; flex-direction: column; min-width: 0; min-height: 520px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+.vhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+.vtitle { font: 500 13.5px/1.3 var(--sans); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vframe { flex: 1 1 auto; width: 100%; min-height: 460px; border: 0; background: #0d1011; display: block; }
+.cockpit.dragging .vframe { pointer-events: none; }
+.vsplit { display: none; }
+
+@media (min-width: 1100px) {
+  .cockpit.split-open { display: grid; grid-template-columns: minmax(360px, 1fr) 10px minmax(380px, var(--viewer-w, 50%)); align-items: stretch; min-height: 0; gap: 0; }
+  .cockpit.split-open > .cockpit-left { display: flex; flex-direction: column; gap: 20px; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding-right: 4px; }
+  .cockpit.split-open > .cockpit-left > .cols { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .cockpit.split-open > .cockpit-left > .cols > .col { overflow: visible; }
+  .cockpit.split-open > .cockpit-left > .cols > .col > section.keep,
+  .cockpit.split-open > .cockpit-left > .cols > .col > section.cap { max-height: none; }
+  .cockpit.split-open > .vsplit { display: flex; align-items: center; justify-content: center; cursor: col-resize; user-select: none; touch-action: none; }
+  .cockpit.split-open > .vsplit::after { content: ""; width: 4px; height: 42px; border-radius: 2px; background: var(--line); transition: background .15s, height .15s; }
+  .cockpit.split-open > .vsplit:hover::after, .cockpit.dragging > .vsplit::after { background: var(--accent); height: 64px; }
+  .cockpit.split-open > .vpane { min-height: 560px; height: 100%; }
+  .cockpit.split-open.split-max { grid-template-columns: minmax(0, 1fr); }
+  .cockpit.split-open.split-max > .cockpit-left, .cockpit.split-open.split-max > .vsplit { display: none; }
+}
+
 @media (max-width: 720px) {
   header { padding: 12px 16px; }
   .form { grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -342,6 +387,7 @@ dialog.box .row { display: flex; justify-content: flex-end; gap: 8px; margin-top
   .crumb { display: none; }
   .opt, .mini { display: none; }
   .trow { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .dlg-grid { grid-template-columns: minmax(0, 1fr); }
   .tacts { justify-content: flex-start; flex-wrap: wrap; }
   th, td { padding: 8px 7px; }
   .tiles { border-spacing: 4px; }
@@ -601,17 +647,22 @@ function mountSwitcher(current) {
   btn.addEventListener("click", open);
   btn.addEventListener("keydown", (ev) => { if (ev.key === "ArrowDown" && !pop) { ev.preventDefault(); open(); } });
 }
+let pageCleanup = null;
+function setCleanup(fn) { if (pageCleanup) { try { pageCleanup(); } catch (e) {} } pageCleanup = fn || null; }
+
 function nav(active) {
   const show = (runtime) => {
     const links = [];
-    if (HUB) links.push(`<i class="vsep"></i><a href="/" data-nav="targets" title="Open the list of containers">Targets</a>`);
+    if (HUB) {
+      links.push(`<i class="vsep"></i><a href="${ROOT || ""}/#runs" data-nav="hub-runs" title="All benchmark runs across targets">All Runs</a><a href="${ROOT || ""}/" data-nav="targets" title="Open the list of containers and targets">Targets</a>`);
+    }
     const tabs = [];
     if (!HUB || BASE) {
       tabs.push(`<a href="${BASE}/" data-nav="runs" title="Open the benchmark runs of this container">Benchmarks</a>`);
       if (runtime) tabs.push(`<a href="${BASE}/runtime" data-nav="runtime" title="Open the runtime page of this container">Runtime</a>`);
     }
     const current = BASE;
-    const scope = current ? decodeURIComponent(current.slice(3)) : "";
+    const scope = current ? decodeURIComponent(current.slice(ROOT.length + 3)) : "";
     if (HUB && BASE) links.push(`<i class="vsep"></i><span class="scope"><button class="tsw" id="tsw" type="button" aria-haspopup="listbox" aria-expanded="false" title="Switch to another container and keep this page"><span class="tsw-name">${esc(scope)}</span><i class="tsw-chev"></i></button><span class="scope-tabs">${tabs.join("")}</span></span>`);
     else links.push(...tabs);
     $("nav").innerHTML = links.join("");
@@ -928,28 +979,409 @@ function stepBar(steps, total) {
   return `<div class="bar">${spans}</div><div class="legend">${legend}</div>`;
 }
 
+function buildLiveViewerUrl(dom, envId, basePrefix = BASE) {
+  const proto = location.protocol === "https:" ? "rerun+https:" : "rerun+http:";
+  const grpcUrl = `${proto}//${location.host}${basePrefix}/api/rerun/live/${encodeURIComponent(dom)}/${encodeURIComponent(envId)}/proxy`;
+  return `${basePrefix}/api/rerun/viewer/?url=${encodeURIComponent(grpcUrl)}`;
+}
+
+function buildReplayViewerUrl(runId, epId, basePrefix = BASE) {
+  const rrdUrl = `${location.origin}${basePrefix}/api/runs/${encodeURIComponent(runId)}/episodes/${encodeURIComponent(epId)}/replay.rrd`;
+  return `${basePrefix}/api/rerun/viewer/?url=${encodeURIComponent(rrdUrl)}`;
+}
+
+function goalClosedPct(startRaw, minRaw) {
+  const s = Number(startRaw), m = Number(minRaw);
+  if (!Number.isFinite(s) || !Number.isFinite(m) || s <= 0) return null;
+  return Math.max(0, Math.min(100, ((s - m) / s) * 100));
+}
+
+function metaBadgesHtml(meta, machine = "") {
+  const m = meta || {};
+  const out = [];
+  if (machine) out.push(`<span class="mpill mach" title="Target container / machine">${esc(machine)}</span>`);
+  if (m.project) out.push(`<span class="mpill proj" title="Project / Paper">${esc(m.project)}</span>`);
+  if (m.group) out.push(`<span class="mpill grp" title="Experiment Group / Gate">${esc(m.group)}</span>`);
+  if (m.target) out.push(`<span class="mpill tgt" title="Target Figure / Table">${esc(m.target)}</span>`);
+  for (const tag of m.tags || []) out.push(`<span class="mtag">#${esc(tag)}</span>`);
+  return out.length ? `<div class="meta-pills">${out.join("")}</div>` : "";
+}
+
+function metaFormFieldsHtml(prefix, meta = {}) {
+  const tags = Array.isArray(meta.tags) ? meta.tags.join(", ") : (meta.tags || "");
+  return `
+    <div class="dlg-field"><label for="${prefix}-title">Title</label><input id="${prefix}-title" value="${esc(meta.title || "")}" placeholder="e.g. FlowEdit social crowd ablation"></div>
+    <div class="dlg-grid">
+      <div class="dlg-field"><label for="${prefix}-project">Project / Paper</label><input id="${prefix}-project" class="combo" value="${esc(meta.project || "")}" placeholder="e.g. FLOWEDIT, INFRA"></div>
+      <div class="dlg-field"><label for="${prefix}-group">Group / Gate</label><input id="${prefix}-group" class="combo" value="${esc(meta.group || "")}" placeholder="e.g. G2.2, Gate 1, ablation"></div>
+    </div>
+    <div class="dlg-grid">
+      <div class="dlg-field"><label for="${prefix}-target">Target Figure / Table</label><input id="${prefix}-target" value="${esc(meta.target || "")}" placeholder="e.g. Table II, Fig. 4"></div>
+      <div class="dlg-field"><label for="${prefix}-tags">Tags (comma-separated)</label><input id="${prefix}-tags" value="${esc(tags)}" placeholder="e.g. stage2, social"></div>
+    </div>
+    <div class="dlg-field"><label for="${prefix}-purpose">Purpose / Hypothesis</label><textarea id="${prefix}-purpose" rows="3" style="font-family:var(--sans);font-size:13px" placeholder="What hypothesis, ablation, or deliverable this run evaluates">${esc(meta.purpose || "")}</textarea></div>`;
+}
+
+function readMetaFormFields(prefix, includeEmpty) {
+  const raw = {
+    title: $(`${prefix}-title`).value.trim(),
+    project: $(`${prefix}-project`).value.trim(),
+    group: $(`${prefix}-group`).value.trim(),
+    target: $(`${prefix}-target`).value.trim(),
+    purpose: $(`${prefix}-purpose`).value.trim(),
+    tags: $(`${prefix}-tags`).value.split(",").map((t) => t.trim()).filter(Boolean),
+  };
+  if (includeEmpty) return raw;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (Array.isArray(v) ? v.length > 0 : Boolean(v)) out[k] = v;
+  }
+  return out;
+}
+
+async function editRunMetadataModal(runId, currentMeta, apiPrefix, suggestions = {}) {
+  const patch = await ask({
+    title: `Edit metadata — ${runId}`,
+    ok: "Save Metadata",
+    tip: "Save experiment metadata to metadata.yaml",
+    wide: true,
+    html: `<p>Updates <span class="mono">metadata.yaml</span> live without modifying <span class="mono">manifest.yaml</span>.</p>${metaFormFieldsHtml("md", currentMeta || {})}`,
+    setup: (disposers) => {
+      if ((suggestions.projects || []).length) disposers.push(bindCombo($("md-project"), suggestions.projects));
+      if ((suggestions.groups || []).length) disposers.push(bindCombo($("md-group"), suggestions.groups));
+    },
+    read: () => readMetaFormFields("md", true),
+  });
+  if (!patch) return null;
+  const r = await fetch(`${apiPrefix}/api/runs/${encodeURIComponent(runId)}/meta`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Arena-Dashboard": "1"},
+    body: JSON.stringify(patch),
+  });
+  const data = await r.json();
+  if (!r.ok) {
+    const err = new Error(data.error || r.statusText);
+    err.hint = data.hint;
+    throw err;
+  }
+  return data.metadata;
+}
+
+function createViewerPane(cockpitEl) {
+  const WIDTH_KEY = "arena-viewer-width";
+  const splitter = document.createElement("div");
+  splitter.className = "vsplit";
+  splitter.title = "Drag to resize the 3D Rerun viewer pane";
+  const pane = document.createElement("section");
+  pane.className = "vpane";
+  pane.id = "viewer-pane";
+  pane.hidden = true;
+  pane.style.padding = "0";
+  pane.innerHTML = `
+    <div class="vhead">
+      <span id="vp-badge"></span>
+      <span class="vtitle" id="vp-title"></span>
+      <span class="spacer"></span>
+      <a class="btn sm" id="vp-pop" href="#" target="_blank" rel="noopener" title="Open this single-port Rerun view in a separate browser tab">Pop out to tab</a>
+      <button class="btn sm" id="vp-max" type="button" title="Toggle full-width vs split-pane view">Maximize</button>
+      <button class="btn sm danger" id="vp-stop" type="button" hidden title="Stop the background Rerun bridge process and close">Stop Live</button>
+      <button class="btn sm" id="vp-close" type="button" title="Close the embedded viewer pane">Close</button>
+    </div>
+    <iframe class="vframe" id="vp-frame" title="Rerun 3D Viewer" allow="fullscreen"></iframe>`;
+  cockpitEl.appendChild(splitter);
+  cockpitEl.appendChild(pane);
+
+  let stopCb = null;
+  let maximized = false;
+  const savedW = localStorage.getItem(WIDTH_KEY);
+  if (savedW) cockpitEl.style.setProperty("--viewer-w", savedW);
+
+  const notifyLayout = () => { fitAll(); refits.forEach((f) => f()); };
+
+  function open({mode, labelText, src, onStop}) {
+    stopCb = onStop || null;
+    pane.hidden = false;
+    cockpitEl.classList.add("split-open");
+    $("vp-badge").innerHTML = mode === "live" ? pill("live", "LIVE") : pill("ok", "REPLAY");
+    $("vp-title").textContent = labelText || "";
+    $("vp-title").title = labelText || "";
+    $("vp-pop").href = src;
+    $("vp-stop").hidden = mode !== "live" || !stopCb;
+    const frame = $("vp-frame");
+    if (frame.getAttribute("src") !== src) frame.src = src;
+    notifyLayout();
+  }
+
+  function close() {
+    stopCb = null;
+    maximized = false;
+    cockpitEl.classList.remove("split-open", "split-max");
+    $("vp-max").textContent = "Maximize";
+    $("vp-frame").src = "about:blank";
+    pane.hidden = true;
+    notifyLayout();
+  }
+
+  $("vp-close").addEventListener("click", close);
+  $("vp-max").addEventListener("click", () => {
+    maximized = !maximized;
+    cockpitEl.classList.toggle("split-max", maximized);
+    $("vp-max").textContent = maximized ? "Split" : "Maximize";
+    notifyLayout();
+  });
+  $("vp-stop").addEventListener("click", async () => {
+    const fn = stopCb;
+    close();
+    if (fn) {
+      try { await fn(); } catch (e) { conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad"); }
+    }
+  });
+
+  splitter.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    splitter.setPointerCapture(ev.pointerId);
+    cockpitEl.classList.add("dragging");
+    const move = (mev) => {
+      const rect = cockpitEl.getBoundingClientRect();
+      if (rect.width < 600) return;
+      const rightPx = Math.round(Math.max(380, Math.min(rect.width - 360, rect.right - mev.clientX)));
+      const val = `${rightPx}px`;
+      cockpitEl.style.setProperty("--viewer-w", val);
+      try { localStorage.setItem(WIDTH_KEY, val); } catch (e) {}
+      notifyLayout();
+    };
+    const up = (uev) => {
+      cockpitEl.classList.remove("dragging");
+      try { splitter.releasePointerCapture(uev.pointerId); } catch (e) {}
+      splitter.removeEventListener("pointermove", move);
+      splitter.removeEventListener("pointerup", up);
+      splitter.removeEventListener("pointercancel", up);
+      notifyLayout();
+    };
+    splitter.addEventListener("pointermove", move);
+    splitter.addEventListener("pointerup", up);
+    splitter.addEventListener("pointercancel", up);
+  });
+
+  return {open, close};
+}
+
+function mountRunsExplorer(hostEl, {hubMode = false, onRefresh} = {}) {
+  const st = {runs: [], emptyText: "No runs yet.", q: "", project: "", group: "", state: "", groupBy: ""};
+  hostEl.innerHTML = `
+    <div class="toolbar">
+      <input id="rx-q" type="search" placeholder="Search run id, title, purpose, suite, contest, tags..." aria-label="Search runs">
+      <select id="rx-proj" aria-label="Filter by Project / Paper"><option value="">All projects</option></select>
+      <select id="rx-grp" aria-label="Filter by Group / Gate"><option value="">All groups</option></select>
+      <select id="rx-state" aria-label="Filter by State">
+        <option value="">All states</option>
+        <option value="running">Running</option>
+        <option value="completed">Completed</option>
+        <option value="incomplete">Incomplete</option>
+      </select>
+      <select id="rx-group-by" aria-label="Group runs by">
+        <option value="">Group: None</option>
+        <option value="project">Group: Project / Paper</option>
+        <option value="group">Group: Group / Gate</option>
+        <option value="suite">Group: Suite</option>
+      </select>
+      <span class="count-note" id="rx-count"></span>
+    </div>
+    <div id="rx-body">${loading("Loading runs")}</div>`;
+
+  const syncSelect = (el, allLabel, values, current, unassigned) => {
+    const prev = current;
+    const opts = [`<option value="">${esc(allLabel)}</option>`, ...values.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`)];
+    if (unassigned) opts.push(`<option value="__none__">(unassigned)</option>`);
+    el.innerHTML = opts.join("");
+    el.value = (prev === "__none__" && unassigned) || values.includes(prev) ? prev : "";
+    return el.value;
+  };
+
+  function suggestions() {
+    const projects = [...new Set(st.runs.map((r) => (r.metadata || {}).project).filter(Boolean))].sort();
+    const groups = [...new Set(st.runs.map((r) => (r.metadata || {}).group).filter(Boolean))].sort();
+    return {projects, groups};
+  }
+
+  function renderTable(list) {
+    const rows = list.map((r) => {
+      const m = r.metadata || {};
+      const steps = r.steps || {};
+      const done = ["ok", "partial", "failed", "skipped"].reduce((a, s) => a + (steps[s] || 0), 0);
+      const liveArr = Array.isArray(r.live) ? r.live : [];
+      const stale = liveArr.some((l) => l.stale);
+      const activeLanes = liveArr.filter((l) => !l.finished && !l.stale);
+      const activeSlots = activeLanes.reduce((acc, l) => acc + (Array.isArray(l.slots) ? l.slots.length : 0), 0);
+      const liveBadge = activeLanes.length
+        ? " " + pill("live", activeSlots > 0 ? `${activeSlots} env${activeSlots === 1 ? "" : "s"} live` : `${activeLanes.length} live`)
+        : "";
+      const prefix = hubMode && r.target_url ? at(r.target_url) : BASE;
+      const href = `${prefix}/runs/${encodeURIComponent(r.run_id)}`;
+      const heading = m.title
+        ? `<a class="runlink" href="${href}">${esc(m.title)}</a> <span class="mono muted">${esc(r.run_id)}</span>`
+        : `<a class="runlink" href="${href}">${esc(r.run_id)}</a>`;
+      const badges = metaBadgesHtml(m, hubMode ? r.target : "");
+      const purpose = m.purpose ? `<div class="purpose-line">${esc(m.purpose)}</div>` : "";
+      const lanes = Array.isArray(r.lanes) && r.lanes.length ? `, lanes ${esc(r.lanes.join(", "))}` : "";
+      const sub = `<div class="faint">${esc(r.suite)} / ${esc(r.contest)} on ${esc(r.simulator)}${lanes}</div>`;
+      const cells = [
+        {cls: "wrap", h: `${heading}${badges}${purpose}${sub}`},
+        `${pill(r.state, r.state)}${liveBadge}${stale ? " " + pill("stale", "stale") : ""}`,
+        {cls: `tone-${steps.failed ? "failed" : "ok"}`, h: `<span class="mini"><span style="width:${pct(done, r.steps_total)}%"></span></span>${done}<span class="faint"> / ${r.steps_total}</span>`},
+        {cls: `num ${steps.failed ? "bad" : "faint"}`, h: String(steps.failed || 0)},
+        {cls: "muted", h: `<span title="${esc(r.created_at)}">${esc(ago(r.created_at))}</span>`},
+        {cls: "num", h: `<button class="btn sm" type="button" data-edit-meta="${esc(r.run_id)}" data-target-url="${esc(hubMode && r.target_url ? at(r.target_url) : BASE)}" title="Edit experiment title, project, group, purpose, target, and tags">Edit Meta</button>`},
+      ];
+      return {attrs: `class="clickrow" tabindex="0" data-href="${href}"`, cells};
+    });
+    const cols = [{h: "Experiment / Run"}, {h: "State", p: 3}, {h: "Steps", p: 1}, {h: "Failed", p: 5, cls: "num"}, {h: "Started", p: 2}, {h: "", p: 4, cls: "num"}];
+    return `<div class="scroll">${tbl(cols, rows)}</div>`;
+  }
+
+  function redraw() {
+    const bodyEl = $("rx-body");
+    if (!st.runs.length) {
+      $("rx-count").textContent = "0 runs";
+      bodyEl.innerHTML = `<div class="empty">${st.emptyText}</div>`;
+      return;
+    }
+    const {projects, groups} = suggestions();
+    const hasNoProj = st.runs.some((r) => !(r.metadata || {}).project);
+    const hasNoGrp = st.runs.some((r) => !(r.metadata || {}).group);
+    st.project = syncSelect($("rx-proj"), "All projects", projects, st.project, hasNoProj);
+    st.group = syncSelect($("rx-grp"), "All groups", groups, st.group, hasNoGrp);
+
+    const q = st.q.trim().toLowerCase();
+    const filtered = st.runs.filter((r) => {
+      const m = r.metadata || {};
+      if (st.project === "__none__" && m.project) return false;
+      if (st.project && st.project !== "__none__" && m.project !== st.project) return false;
+      if (st.group === "__none__" && m.group) return false;
+      if (st.group && st.group !== "__none__" && m.group !== st.group) return false;
+      if (st.state && r.state !== st.state) return false;
+      if (!q) return true;
+      const hay = [r.run_id, r.suite, r.contest, r.simulator, r.target || "", m.title || "", m.project || "", m.group || "", m.purpose || "", m.target || "", ...(m.tags || [])].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+
+    $("rx-count").textContent = filtered.length === st.runs.length
+      ? `${st.runs.length} run${st.runs.length === 1 ? "" : "s"}`
+      : `${filtered.length} of ${st.runs.length} runs`;
+
+    if (!filtered.length) {
+      bodyEl.innerHTML = `<div class="empty">No runs match the current filters.</div>`;
+      return;
+    }
+
+    if (!st.groupBy) {
+      bodyEl.innerHTML = renderTable(filtered);
+    } else {
+      const buckets = new Map();
+      for (const r of filtered) {
+        const m = r.metadata || {};
+        const key = st.groupBy === "suite" ? (r.suite || "(unknown)") : st.groupBy === "project" ? (m.project || "(unassigned project)") : (m.group || "(unassigned group)");
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(r);
+      }
+      const keys = [...buckets.keys()].sort((a, b) => (a.startsWith("(") ? 1 : 0) - (b.startsWith("(") ? 1 : 0) || a.localeCompare(b));
+      bodyEl.innerHTML = keys.map((k) => {
+        const items = buckets.get(k);
+        const runningCount = items.filter((r) => r.state === "running").length;
+        return `<div class="grp-block"><div class="grp-head"><span>${esc(k)}</span><small>${items.length} run${items.length === 1 ? "" : "s"}${runningCount ? ` • ${runningCount} running` : ""}</small></div>${renderTable(items)}</div>`;
+      }).join("");
+    }
+    fitAll();
+  }
+
+  $("rx-q").addEventListener("input", (ev) => { st.q = ev.target.value; redraw(); });
+  $("rx-proj").addEventListener("change", (ev) => { st.project = ev.target.value; redraw(); });
+  $("rx-grp").addEventListener("change", (ev) => { st.group = ev.target.value; redraw(); });
+  $("rx-state").addEventListener("change", (ev) => { st.state = ev.target.value; redraw(); });
+  $("rx-group-by").addEventListener("change", (ev) => { st.groupBy = ev.target.value; redraw(); });
+
+  clickRows(hostEl, (row) => { if (row.dataset.href) location.href = row.dataset.href; });
+  hostEl.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-edit-meta]");
+    if (!btn) return;
+    ev.stopPropagation();
+    const runId = btn.dataset.editMeta;
+    const apiPrefix = btn.dataset.targetUrl || BASE;
+    const run = st.runs.find((x) => x.run_id === runId && ((hubMode && x.target_url ? at(x.target_url) : BASE) === apiPrefix)) || st.runs.find((x) => x.run_id === runId);
+    try {
+      const updated = await editRunMetadataModal(runId, run ? run.metadata : {}, apiPrefix, suggestions());
+      if (updated) {
+        if (run) run.metadata = updated;
+        redraw();
+        conn(`saved metadata for ${runId}`, "on");
+        if (onRefresh) onRefresh();
+      }
+    } catch (e) {
+      conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad");
+    }
+  });
+
+  return {
+    update(runs, emptyHtml) {
+      st.runs = Array.isArray(runs) ? runs : [];
+      if (emptyHtml) st.emptyText = emptyHtml;
+      redraw();
+    },
+    suggestions,
+  };
+}
+
 async function listPage() {
+  document.body.classList.remove("run");
   document.title = "Arena Benchmarks";
-  $("main").innerHTML = `<div class="hero-row"><div class="hero"><h1>Benchmark runs</h1><div class="meta"><span class="path" id="root"></span></div></div><button class="btn primary" id="new-run" type="button" hidden>New Run</button></div><section id="runs">${loading("Loading runs")}</section>`;
+  $("main").innerHTML = `<div class="hero-row"><div class="hero"><h1>Benchmark runs</h1><div class="meta"><span class="path" id="root"></span></div></div><button class="btn primary" id="new-run" type="button" hidden>New Run</button></div><section id="runs"></section>`;
+  let explorer = null;
+  const render = async () => {
+    try {
+      const data = await api(ROOT + "/api/runs");
+      draw(data);
+      conn(`updated ${new Date().toLocaleTimeString()}`, "on");
+    } catch (e) { conn(e.message, "bad"); }
+  };
+  explorer = mountRunsExplorer($("runs"), {hubMode: false, onRefresh: render});
   const setTip = () => { $("new-run").title = doc("start_run", "Start a benchmark run"); };
   setTip();
-  const cachedId = stash.get("/api/identity");
+  const cachedId = stash.get(ROOT + "/api/identity");
   if (cachedId) $("new-run").hidden = !cachedId.d.runtime;
-  api(ROOT + "/api/identity").then((i) => { $("new-run").hidden = !i.runtime; }).catch(() => {});
-  loadOptions().then(setTip);
+  api(ROOT + "/api/identity").then((i) => {
+    $("new-run").hidden = !i.runtime;
+    if (i.runtime) loadOptions().then(setTip);
+  }).catch(() => {});
   $("new-run").addEventListener("click", async () => {
     const o = (await loadOptions()) || {};
+    const sug = explorer.suggestions();
     const r = await ask({
       title: "Start a benchmark run",
       ok: "Start Run",
       tip: doc("start_run", "Start a benchmark run"),
+      wide: true,
       html: `<p>${esc(doc("start_run", "Starts a benchmark run."))}</p>
-        <div class="dlg-field"><label for="dl-suite">Suite</label><input id="dl-suite" class="combo" placeholder="suite" required></div>
-        <div class="dlg-field"><label for="dl-contest">Contest</label><input id="dl-contest" class="combo" placeholder="contest" required></div>
-        <div class="dlg-field"><label for="dl-run">Run id</label><input id="dl-run" placeholder="date, suite and contest when empty"></div>
-        <div class="dlg-field"><label for="dl-rargs">More args</label><input id="dl-rargs" placeholder="key:=value ..., e.g. sim:=flatsim env.n:=2"></div>`,
-      setup: (disposers) => { disposers.push(bindCombo($("dl-suite"), o.suites || [])); disposers.push(bindCombo($("dl-contest"), o.contests || [])); },
-      read: () => ({suite: $("dl-suite").value.trim(), contest: $("dl-contest").value.trim(), run_id: $("dl-run").value.trim(), args: $("dl-rargs").value.trim()}),
+        <div class="dlg-grid">
+          <div class="dlg-field"><label for="dl-suite">Suite</label><input id="dl-suite" class="combo" placeholder="suite" required></div>
+          <div class="dlg-field"><label for="dl-contest">Contest</label><input id="dl-contest" class="combo" placeholder="contest" required></div>
+        </div>
+        <div class="dlg-grid">
+          <div class="dlg-field"><label for="dl-run">Run id</label><input id="dl-run" placeholder="date, suite and contest when empty"></div>
+          <div class="dlg-field"><label for="dl-rargs">Launch args</label><input id="dl-rargs" placeholder="key:=value ..., e.g. sim:=flatsim env.n:=2"></div>
+        </div>
+        ${metaFormFieldsHtml("dl-m", {})}`,
+      setup: (disposers) => {
+        disposers.push(bindCombo($("dl-suite"), o.suites || []));
+        disposers.push(bindCombo($("dl-contest"), o.contests || []));
+        if (sug.projects.length) disposers.push(bindCombo($("dl-m-project"), sug.projects));
+        if (sug.groups.length) disposers.push(bindCombo($("dl-m-group"), sug.groups));
+      },
+      read: () => {
+        const metadata = readMetaFormFields("dl-m", false);
+        const body = {suite: $("dl-suite").value.trim(), contest: $("dl-contest").value.trim(), run_id: $("dl-run").value.trim(), args: $("dl-rargs").value.trim()};
+        if (Object.keys(metadata).length) body.metadata = metadata;
+        return body;
+      },
     });
     if (!r) return;
     if (!r.run_id) delete r.run_id;
@@ -963,35 +1395,48 @@ async function listPage() {
     conn(`${started.run_id} did not prepare within 3 min, its console is ${started.log}`, "bad");
   });
   const draw = (data) => {
-    $("root").textContent = data.data_root;
-    if (!data.runs.length) { $("runs").innerHTML = `<div class="empty">No runs under ${esc(data.data_root)} yet.</div>`; return; }
-    const rows = data.runs.map((r) => {
-      const done = ["ok", "partial", "failed", "skipped"].reduce((a, s) => a + (r.steps[s] || 0), 0);
-      const stale = r.live.some((l) => l.stale);
-      const href = `${BASE}/runs/${encodeURIComponent(r.run_id)}`;
-      return {attrs: `class="clickrow" tabindex="0" data-href="${href}"`, cells: [
-        {cls: "wrap", h: `<a class="runlink" href="${href}">${esc(r.run_id)}</a><div class="faint">${esc(r.suite)} / ${esc(r.contest)} on ${esc(r.simulator)}${r.lanes.length ? `, lanes ${esc(r.lanes.join(", "))}` : ""}</div>`},
-        `${pill(r.state, r.state)}${stale ? " " + pill("stale", "stale") : ""}`,
-        {cls: `tone-${r.steps.failed ? "failed" : "ok"}`, h: `<span class="mini"><span style="width:${pct(done, r.steps_total)}%"></span></span>${done}<span class="faint"> / ${r.steps_total}</span>`},
-        {cls: `num ${r.steps.failed ? "bad" : "faint"}`, h: String(r.steps.failed || 0)},
-        {cls: "muted", h: `<span title="${esc(r.created_at)}">${esc(ago(r.created_at))}</span>`},
-      ]};
-    });
-    $("runs").innerHTML = `<div class="scroll">${tbl([{h: "Run"}, {h: "State", p: 3}, {h: "Steps", p: 1}, {h: "Failed", p: 4, cls: "num"}, {h: "Started", p: 2}], rows)}</div>`;
-    fitAll();
+    if ($("root")) $("root").textContent = data.data_root;
+    explorer.update(data.runs, `No runs under ${esc(data.data_root)} yet.`);
   };
-  const render = async () => {
-    try {
-      const data = await api(ROOT + "/api/runs");
-      draw(data);
-      conn(`updated ${new Date().toLocaleTimeString()}`, "on");
-    } catch (e) { conn(e.message, "bad"); }
-  };
-  clickRows($("runs"), (row) => { location.href = row.dataset.href; });
   const cached = stash.get("/api/runs");
   if (cached) { draw(cached.d); cachedNote(cached); }
   await render();
-  setInterval(render, 5000);
+  const timer = setInterval(render, 5000);
+  setCleanup(() => clearInterval(timer));
+}
+
+async function hubRunsPage() {
+  document.body.classList.remove("run");
+  document.title = "All Runs - Arena";
+  $("title").textContent = "";
+  $("main").innerHTML = `<div class="hero-row"><div class="hero"><h1>All benchmark runs</h1><div class="meta" id="hub-runs-meta"><span class="muted">Aggregated across connected Arena targets</span></div></div></div><div id="hub-runs-err" class="banner tone-warn"></div><section id="runs"></section>`;
+  let explorer = null;
+  const draw = (data) => {
+    const runs = Array.isArray(data.runs) ? data.runs : [];
+    const targets = new Set(runs.map((r) => r.target).filter(Boolean));
+    const running = runs.filter((r) => r.state === "running").length;
+    if ($("hub-runs-meta")) {
+      $("hub-runs-meta").innerHTML = `<span>${runs.length} run${runs.length === 1 ? "" : "s"} across ${targets.size} target${targets.size === 1 ? "" : "s"}</span>${running ? pill("running", `${running} running`) : ""}`;
+    }
+    const errs = data.errors && typeof data.errors === "object" ? Object.entries(data.errors) : [];
+    if ($("hub-runs-err")) {
+      $("hub-runs-err").textContent = errs.length ? `Unreachable targets: ${errs.map(([k, v]) => `${k} (${v})`).join("; ")}` : "";
+    }
+    explorer.update(runs, "No benchmark runs reported across connected targets yet.");
+  };
+  const render = async () => {
+    try {
+      const data = await api(ROOT + "/hub/runs");
+      draw(data);
+      conn(`live, updated ${new Date().toLocaleTimeString()}`, "on");
+    } catch (e) { conn(e.message, "bad"); }
+  };
+  explorer = mountRunsExplorer($("runs"), {hubMode: true, onRefresh: render});
+  const cached = stash.get(ROOT + "/hub/runs");
+  if (cached) { draw(cached.d); cachedNote(cached); }
+  await render();
+  const timer = setInterval(render, 5000);
+  setCleanup(() => clearInterval(timer));
 }
 
 function runPage(runId) {
@@ -1000,19 +1445,39 @@ function runPage(runId) {
   document.title = `${runId} - Arena`;
   $("title").textContent = runId;
   document.body.classList.add("run");
-  $("main").innerHTML = `<div class="pg" id="pg">
-    <section class="summary"><div class="sum-top"><div class="hero" id="hero"><h1>${esc(runId)}</h1><div class="meta"></div></div><div id="stats" class="stats"></div></div><div id="bars"></div></section>
-    <div class="cols">
-      <div class="col">
-        <section class="keep"><h2>Environments <small id="lanes-note"></small></h2><div id="lanes" class="body"></div></section>
-        <section class="fit"><h2>Steps</h2><div id="grid" class="body scroll"></div></section>
+  $("main").innerHTML = `
+    <section class="summary">
+      <div class="sum-top">
+        <div class="hero" id="hero">
+          <h1 id="hero-title">${esc(runId)}</h1>
+          <div id="hero-badges"></div>
+          <div class="meta" id="hero-meta"></div>
+          <div id="hero-purpose"></div>
+        </div>
+        <div id="stats" class="stats"></div>
       </div>
-      <div class="col">
-        <section class="grow"><h2>Recent episodes</h2><div id="recent" class="body scroll"></div></section>
-        <section class="grow log"><h2>Runner log <span class="tabs" id="log-tabs"></span></h2><pre id="log"></pre></section>
+      <div id="bars"></div>
+    </section>
+    <div class="cockpit" id="cockpit">
+      <div class="cockpit-left">
+        <div class="pg" id="pg">
+          <div class="cols">
+            <div class="col">
+              <section class="fit" id="kpis-sec"><h2>Contestant KPIs <small id="kpis-note"></small></h2><div id="kpis" class="body scroll"></div></section>
+              <section class="keep"><h2>Environments <small id="lanes-note"></small></h2><div id="lanes" class="body"></div></section>
+              <section class="fit"><h2>Steps</h2><div id="grid" class="body scroll"></div></section>
+            </div>
+            <div class="col">
+              <section class="grow"><h2>Episodes</h2><div id="recent" class="body scroll"></div></section>
+              <section class="grow log"><h2>Runner log <span class="tabs" id="log-tabs"></span></h2><pre id="log"></pre></section>
+            </div>
+          </div>
+        </div>
+        <div id="dt" hidden></div>
       </div>
-    </div></div><div id="dt" hidden></div>`;
+    </div>`;
 
+  const viewer = createViewerPane($("cockpit"));
   const now = () => Date.now() / 1000 + state.offset;
 
   function trackSim(lanes) {
@@ -1023,12 +1488,72 @@ function runPage(runId) {
     }
   }
 
+  async function watchLiveSlot(envId, domId, ns, labelText, triggerBtn) {
+    if (triggerBtn) triggerBtn.disabled = true;
+    conn(`starting live Rerun stream for env_${envId} (domain ${domId})...`, "on");
+    try {
+      const res = await post(`${base}/live-view`, {env_id: Number(envId), ros_domain_id: Number(domId), ns: ns || `/env_${envId}`});
+      const src = buildLiveViewerUrl(res.domain_id, res.env_id);
+      viewer.open({
+        mode: "live",
+        labelText: labelText || `env_${res.env_id} (domain ${res.domain_id})`,
+        src,
+        onStop: async () => {
+          await post(`${base}/live-view/stop`, {env_id: res.env_id, ros_domain_id: res.domain_id});
+          conn(`stopped live stream for env_${res.env_id}`, "on");
+        },
+      });
+      conn(`streaming env_${res.env_id} live`, "on");
+    } catch (e) {
+      conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad");
+    } finally {
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  }
+
+  async function replayEpisode(epId, stepKey, triggerBtn) {
+    const origText = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = "Loading..."; }
+    conn(`preparing Rerun replay for episode ${epId}...`, "on");
+    try {
+      await post(`${base}/episodes/${encodeURIComponent(epId)}/replay`, {});
+      const src = buildReplayViewerUrl(runId, epId);
+      const padId = /^\d+$/.test(String(epId)) ? String(epId).padStart(3, "0") : String(epId);
+      viewer.open({
+        mode: "replay",
+        labelText: `Episode #${padId}${stepKey ? " • " + stepKey : ""}`,
+        src,
+      });
+      conn(`replaying episode #${padId}`, "on");
+    } catch (e) {
+      conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad");
+    } finally {
+      if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = origText || "Replay"; }
+    }
+  }
+
   function renderSummary() {
     const d = state.detail; if (!d) return;
+    const m = d.metadata || {};
     const ep = d.episodes;
     const done = d.steps_total - (d.steps.pending || 0) - (d.steps.in_progress || 0);
     const outcomes = Object.entries(ep.outcomes).sort().map(([k, v]) => `${esc(k)} ${v}`).join(", ") || "no episodes yet";
-    document.querySelector("#hero .meta").innerHTML = `${pill(d.state, d.state)}<span>${esc(d.suite)} / ${esc(d.contest)} on ${esc(d.simulator)}</span><span>${d.env_n} env${d.env_n === 1 ? "" : "s"}${d.headless ? ", headless" : ""}</span><span title="${esc(d.created_at)} UTC">started ${esc(ago(d.created_at))}</span><span class="path">${esc(d.run_dir)}</span>${d.state === "running" ? (runActions().length ? runActions() : ["stop_run"]).map((k) => `<button class="btn sm${destructive(k) ? " danger" : ""}" type="button" data-runact="${esc(k)}" title="${esc(doc(k, "Stop this run"))}">${esc(titleCase(k))}</button>`).join("") : ""}`;
+    document.title = `${m.title ? m.title + " (" + runId + ")" : runId} - Arena`;
+    $("hero-title").innerHTML = m.title
+      ? `${esc(m.title)} <small class="mono muted" style="font-size:15px;font-weight:400">${esc(runId)}</small>`
+      : esc(runId);
+    $("hero-badges").innerHTML = metaBadgesHtml(m);
+    $("hero-purpose").innerHTML = m.purpose ? `<div class="purpose-callout">${esc(m.purpose)}</div>` : "";
+    const reports = Array.isArray(d.reports) ? d.reports : [];
+    const reportBtns = reports.map((rel) => {
+      const name = rel.split("/")[0] || "report";
+      const labelStr = reports.length > 1 ? `Open Report (${name})` : "Open Report";
+      const reportHref = `${BASE}/api/runs/${encodeURIComponent(runId)}/reports/${rel.split("/").map(encodeURIComponent).join("/")}`;
+      return `<a class="btn sm primary" href="${reportHref}" target="_blank" rel="noopener" title="Open rendered HTML report (${esc(rel)})">${esc(labelStr)}</a>`;
+    }).join("");
+    const editBtn = `<button class="btn sm" type="button" id="edit-meta-btn" title="Edit title, project, group, purpose, target, and tags">Edit Metadata</button>`;
+    const stopBtns = d.state === "running" ? (runActions().length ? runActions() : ["stop_run"]).map((k) => `<button class="btn sm${destructive(k) ? " danger" : ""}" type="button" data-runact="${esc(k)}" title="${esc(doc(k, "Stop this run"))}">${esc(titleCase(k))}</button>`).join("") : "";
+    $("hero-meta").innerHTML = `${pill(d.state, d.state)}<span>${esc(d.suite)} / ${esc(d.contest)} on ${esc(d.simulator)}</span><span>${d.env_n} env${d.env_n === 1 ? "" : "s"}${d.headless ? ", headless" : ""}</span><span title="${esc(d.created_at)} UTC">started ${esc(ago(d.created_at))}</span><span class="path">${esc(d.run_dir)}</span>${editBtn}${reportBtns}${stopBtns}`;
     $("stats").innerHTML = `
         <div class="stat"><div class="v">${done}<small> / ${d.steps_total}</small></div><div class="k">steps done</div></div>
         <div class="stat"><div class="v">${ep.logged}<small> / ${ep.planned}</small></div><div class="k">episodes logged</div></div>
@@ -1036,6 +1561,53 @@ function runPage(runId) {
         <div class="stat"><div class="v">${ep.eta_s == null ? "-" : dur(ep.eta_s)}</div><div class="k">${d.state === "running" ? "estimated time left" : "ETA"}</div></div>`;
     $("bars").innerHTML = `${stepBar(d.steps, d.steps_total)}
       <div class="legend" style="margin-top:10px"><span>outcomes: ${outcomes}</span>${d.runner_pids.length ? `<span>runner pid ${d.runner_pids.map(esc).join(", ")}</span>` : ""}</div>`;
+  }
+
+  function renderKpis() {
+    const d = state.detail; if (!d) return;
+    const kpis = Array.isArray(d.kpis) ? d.kpis : [];
+    if (!kpis.length) {
+      $("kpis-note").textContent = "";
+      $("kpis").innerHTML = `<div class="empty">No contestants configured.</div>`;
+      return;
+    }
+    const totalEps = kpis.reduce((a, k) => a + (k.episodes || 0), 0);
+    $("kpis-note").textContent = totalEps ? `${totalEps} regular episode${totalEps === 1 ? "" : "s"}` : "waiting for first completed episode";
+    const rows = kpis.map((k) => {
+      const sr = k.success_rate != null ? `${(k.success_rate * 100).toFixed(1)}%` : "-";
+      const srTone = k.success_rate == null ? "pending" : k.success_rate >= 0.75 ? "ok" : k.success_rate >= 0.4 ? "partial" : "failed";
+      const gp = k.mean_goal_progress != null ? `${(k.mean_goal_progress * 100).toFixed(1)}%` : "-";
+      const dist = k.mean_path_length_m != null ? `<span title="Total: ${k.total_path_length_m.toFixed(1)} m">${k.mean_path_length_m.toFixed(1)}</span>` : "-";
+      const rt = k.mean_runtime_s != null ? `${k.mean_runtime_s.toFixed(1)}` : "-";
+      const rtf = k.mean_rtf != null ? k.mean_rtf.toFixed(2) : "-";
+      const health = [];
+      if (k.compromised > 0) health.push(pill("failed", `${k.compromised} comp`));
+      if (k.stalls > 0) health.push(pill("warn", `${k.stalls} stall${k.stalls === 1 ? "" : "s"}`));
+      const healthHtml = health.length ? health.join(" ") : (k.episodes > 0 ? `<span class="faint">ok</span>` : "-");
+      return {cells: [
+        `<b>${esc(k.contestant)}</b>`,
+        {cls: "tone-ok", h: `<span class="mini" style="width:54px"><span style="width:${pct(k.episodes, k.planned)}%"></span></span>${k.episodes}<span class="faint">/${k.planned}</span>`},
+        k.episodes > 0 ? `${pill(srTone, sr)} <span class="faint">${k.success}/${k.episodes}</span>` : `<span class="faint">-</span>`,
+        {cls: `num ${k.timeouts ? "bad" : "faint"}`, h: String(k.timeouts || 0)},
+        {cls: "num", h: gp},
+        {cls: "num", h: dist},
+        {cls: "num", h: rt},
+        {cls: "num muted", h: rtf},
+        healthHtml,
+      ]};
+    });
+    $("kpis").innerHTML = tbl([
+      {h: "Contestant"},
+      {h: "Progress", p: 1},
+      {h: "Success %"},
+      {h: "Timeouts", p: 4, cls: "num"},
+      {h: "Goal Closed", p: 2, cls: "num"},
+      {h: "Mean Dist (m)", p: 3, cls: "num"},
+      {h: "Mean Time (s)", p: 5, cls: "num"},
+      {h: "RTF", p: 6, cls: "num"},
+      {h: "Integrity / Stalls", p: 7},
+    ], rows, "pinhead");
+    fitAll();
   }
 
   function renderLanes() {
@@ -1050,17 +1622,27 @@ function runPage(runId) {
       const sim = state.sims[l.file];
       const frozen = !l.finished && !stale && sim && l.sim_time != null && t - sim.since > SIM_FROZEN_S;
       const tone = l.finished ? "finished" : stale ? "stale" : frozen ? "warn" : "live";
+      const dom = l.ros_domain_id ?? 0;
       const badges = [
         l.finished ? pill("finished", "finished") : stale ? pill("stale", `stale ${dur(age)}`) : pill("live", "live"),
         frozen ? pill("warn", `sim not advancing ${dur(t - sim.since)}`) : "",
       ].join(" ");
-      const slots = l.slots.length ? tbl([{h: "Env"}, {h: "Contestant", p: 1}, {h: "Stage", p: 2}, {h: "State", p: 6}, {h: "Episode", p: 3}, {h: "Wall", p: 4, cls: "num"}, {h: "Sim", p: 5, cls: "num"}], l.slots.map((s) => ({attrs: `class="clickrow" tabindex="0" data-open="${esc("slot:" + s.step_key)}"`, cells: [
-        `<span class="chip">${s.env_id == null ? "-" : "env_" + s.env_id}</span>`, esc(s.contestant), esc(s.stage), {cls: "muted", h: esc(String(s.state).toLowerCase())},
-        {cls: "tone-in_progress", h: s.ep_total ? `<span class="mini" style="width:70px"><span style="width:${pct(s.ep_idx + 1, s.ep_total)}%"></span></span>${s.ep_idx + 1}<span class="faint"> / ${s.ep_total}</span>` : "-"},
-        {cls: "num", h: dur(t - s.started_at)}, {cls: "num muted", h: l.sim_time != null && s.sim_start != null ? dur(l.sim_time - s.sim_start) : "-"}]})), "pinhead")
+      const slots = l.slots.length ? tbl([{h: "Env"}, {h: "Contestant", p: 1}, {h: "Stage", p: 2}, {h: "State", p: 6}, {h: "Episode", p: 3}, {h: "Wall", p: 4, cls: "num"}, {h: "Sim", p: 5, cls: "num"}, {h: ""}], l.slots.map((s) => {
+        const ns = s.ns || (s.env_id != null ? `/env_${s.env_id}` : "");
+        const watchLabel = `env_${s.env_id} • ${s.contestant} / ${s.stage} (domain ${dom})`;
+        const watchBtn = s.env_id != null && !l.finished
+          ? `<button class="btn sm primary" type="button" data-watch-env="${s.env_id}" data-watch-dom="${dom}" data-watch-ns="${esc(ns)}" data-watch-label="${esc(watchLabel)}" title="Stream live 30 Hz 3D Rerun view of env_${s.env_id}">Watch Live</button>`
+          : "";
+        return {attrs: `class="clickrow" tabindex="0" data-open="${esc("slot:" + s.step_key)}"`, cells: [
+          `<span class="chip">${s.env_id == null ? "-" : "env_" + s.env_id}</span>`, esc(s.contestant), esc(s.stage), {cls: "muted", h: esc(String(s.state).toLowerCase())},
+          {cls: "tone-in_progress", h: s.ep_total ? `<span class="mini" style="width:70px"><span style="width:${pct(s.ep_idx + 1, s.ep_total)}%"></span></span>${s.ep_idx + 1}<span class="faint"> / ${s.ep_total}</span>` : "-"},
+          {cls: "num", h: dur(t - s.started_at)}, {cls: "num muted", h: l.sim_time != null && s.sim_start != null ? dur(l.sim_time - s.sim_start) : "-"},
+          {cls: "num", h: watchBtn},
+        ]};
+      }), "pinhead")
         : `<div class="empty">${l.finished ? "Runner exited." : "No env busy."}</div>`;
       return `<div class="lane tone-${tone}"><div class="head"><b>${esc(l.lane || "main")}</b>${badges}
-        <span class="facts">pid ${l.pid}, ${l.steps.completed} of ${l.total_steps} steps, updated ${dur(age)} ago${l.sim_time != null ? `, sim ${l.sim_time.toFixed(1)} s` : ""}</span></div>
+        <span class="facts">domain ${esc(dom)}, pid ${l.pid}, ${l.steps.completed} of ${l.total_steps} steps, updated ${dur(age)} ago${l.sim_time != null ? `, sim ${l.sim_time.toFixed(1)} s` : ""}</span></div>
         <div class="scroll">${slots}</div></div>`;
     }).join("");
     fitAll();
@@ -1078,7 +1660,7 @@ function runPage(runId) {
       cells[c.contestant + "\u0000" + c.stage] = c;
     }
     const live = {};
-    for (const l of state.live) if (!l.finished) for (const s of l.slots) live[s.step_key] = s;
+    for (const l of state.live) if (!l.finished) for (const s of l.slots) live[s.step_key] = {...s, ros_domain_id: l.ros_domain_id ?? 0};
     const head = stages.map((s) => `<th>${esc(s.name)}<span class="w">${esc(s.world)}</span></th>`).join("");
     const body = contestants.map((name) => `<tr><th>${esc(name)}</th>${stages.map((s) => {
       const c = cells[name + "\u0000" + s.name];
@@ -1086,7 +1668,12 @@ function runPage(runId) {
       const tip = `${c.key}: ${label(c.status)}${c.env_id != null ? ", env_" + c.env_id : ""}${c.error_kind ? ", " + c.error_kind : ""}, ${c.episodes_run}/${c.episodes_planned} episodes, ${c.episodes_failed} failed${errText(c.key)}`;
       const slot = c.status === "in_progress" ? live[c.key] : undefined;
       if (slot && slot.ep_total) {
-        return `<td class="tile tone-in_progress${state.step === c.key ? " sel" : ""}" data-key="${esc(c.key)}" title="${esc(tip)}"><span class="opt">episode </span>${slot.ep_idx + 1}/${slot.ep_total}<small>${slot.env_id == null ? "spawning" : "env_" + esc(slot.env_id)}</small><span class="fill" style="width:${pct(slot.ep_idx, slot.ep_total)}%"></span></td>`;
+        const ns = slot.ns || (slot.env_id != null ? `/env_${slot.env_id}` : "");
+        const watchLabel = `env_${slot.env_id} • ${slot.contestant} / ${slot.stage} (domain ${slot.ros_domain_id})`;
+        const liveBtn = slot.env_id != null
+          ? `<button class="tile-live" type="button" data-watch-env="${slot.env_id}" data-watch-dom="${slot.ros_domain_id}" data-watch-ns="${esc(ns)}" data-watch-label="${esc(watchLabel)}" title="Watch env_${slot.env_id} live in Rerun">Live</button>`
+          : "";
+        return `<td class="tile tone-in_progress${state.step === c.key ? " sel" : ""}" data-key="${esc(c.key)}" title="${esc(tip)}">${liveBtn}<i class="live-dot"></i><span class="opt">ep </span>${slot.ep_idx + 1}/${slot.ep_total}<small>${slot.env_id == null ? "spawning" : "env_" + esc(slot.env_id)}</small><span class="fill" style="width:${pct(slot.ep_idx, slot.ep_total)}%"></span></td>`;
       }
       return `<td class="tile tone-${esc(c.status)}${state.step === c.key ? " sel" : ""}" data-key="${esc(c.key)}" title="${esc(tip)}, click for its episodes">${c.episodes_run}/${c.episodes_planned}<span class="fill" style="width:${pct(c.episodes_run, c.episodes_planned)}%"></span></td>`;
     }).join("")}</tr>`).join("");
@@ -1127,18 +1714,62 @@ function runPage(runId) {
       note = `${rows.length} episode${rows.length === 1 ? "" : "s"}${step ? " of this step" : ""}${outcome ? ` with outcome ${outcome}` : ""}`;
     }
     const fail = step ? errOf(step) : undefined;
+    const activeSlot = step ? (() => { for (const l of state.live) if (!l.finished) for (const s of l.slots) if (s.step_key === step && s.env_id != null) return {...s, ros_domain_id: l.ros_domain_id ?? 0}; return null; })() : null;
+    const stepLiveBtn = activeSlot
+      ? `<button class="btn sm primary" type="button" data-watch-env="${activeSlot.env_id}" data-watch-dom="${activeSlot.ros_domain_id}" data-watch-ns="${esc(activeSlot.ns || '/env_' + activeSlot.env_id)}" data-watch-label="${esc('env_' + activeSlot.env_id + ' • ' + activeSlot.contestant + ' / ' + activeSlot.stage)}" title="Watch active env_${activeSlot.env_id} live">Watch Live</button>`
+      : "";
     const chips = ["", ...Object.keys(d.episodes.outcomes).sort()].map((o) => `<button class="chipbtn" type="button" data-outcome="${esc(o)}" aria-pressed="${(state.outcome || "") === o}" title="${o ? `Show only ${esc(o)} episodes` : "Show episodes of every outcome"}">${o ? esc(titleCase(o)) : "All"}</button>`).join("");
-    const head = `${step ? `<div class="filter">${pill("running", step)}<span>${esc(note)}</span><button class="btn sm" type="button" data-open="step:${esc(step)}" title="Show every field of this step">Details</button><button class="btn sm" id="step-clear" type="button" title="Show the latest episodes of every step again">Show All</button></div>` : ""}${fail ? `<div class="banner tone-failed steperr"><b>${esc(fail.error_kind || "failed")}</b>${fail.error_detail ? `: ${esc(fail.error_detail)}` : ""}</div>` : ""}<div class="filter">${chips}${!step && note ? `<span>${esc(note)}</span>` : ""}</div>`;
+    const head = `${step ? `<div class="filter">${pill("running", step)}<span>${esc(note)}</span>${stepLiveBtn}<button class="btn sm" type="button" data-open="step:${esc(step)}" title="Show every field of this step">Details</button><button class="btn sm" id="step-clear" type="button" title="Show the latest episodes of every step again">Show All</button></div>` : ""}${fail ? `<div class="banner tone-failed steperr"><b>${esc(fail.error_kind || "failed")}</b>${fail.error_detail ? `: ${esc(fail.error_detail)}` : ""}</div>` : ""}<div class="filter">${chips}${!step && note ? `<span>${esc(note)}</span>` : ""}</div>`;
     state.rows = rows;
     if (!rows.length) { $("recent").innerHTML = `${head}<div class="empty">No episodes logged${step ? " for this step" : ""}${outcome ? ` with outcome ${esc(outcome)}` : ""} yet.</div>`; return; }
-    $("recent").innerHTML = `${head}${tbl([{h: "Time (UTC)", p: 6}, {h: "Step"}, {h: "Env", p: 5, cls: "num"}, {h: "Episode", p: 1, cls: "num"}, {h: "World", p: 7}, {h: "Outcome", p: 2}, {h: "Runtime", p: 3, cls: "num"}, {h: "Info", p: 4}], rows.map((r) => ({attrs: `class="clickrow" tabindex="0" data-open="${esc("ep:" + r.step_key + ":" + r.episode_id)}"`, cells: [
-      {cls: "muted", h: esc(when(r.ts_iso))}, esc(r.step_key), {cls: "num", h: esc(r.env_id)}, {cls: "num", h: esc(r.episode_id)}, {cls: "muted", h: esc(r.world)},
-      pill(tone(r.outcome), r.outcome + (r.error_kind ? `, ${r.error_kind}` : "")), {cls: "num", h: r.runtime_s === "" ? "-" : dur(Number(r.runtime_s))},
-      {cls: "wrap faint", h: `<span title="${esc(r.outcome_info)}">${esc(r.outcome_info)}</span>`}]})), "pinhead")}`;
+    $("recent").innerHTML = `${head}${tbl([
+      {h: "Ep", cls: "num"},
+      {h: "Step"},
+      {h: "Seed", p: 6, cls: "num"},
+      {h: "Outcome", p: 1},
+      {h: "Progress %", p: 3, cls: "num"},
+      {h: "Dist (m)", p: 4, cls: "num"},
+      {h: "Duration", p: 2, cls: "num"},
+      {h: "Info", p: 5},
+      {h: "", cls: "num"},
+    ], rows.map((r) => {
+      const closed = goalClosedPct(r.goal_dist_start, r.goal_dist_min);
+      const distNum = Number(r.path_length);
+      const distStr = r.path_length !== "" && r.path_length != null && Number.isFinite(distNum) ? `${distNum.toFixed(1)}` : "-";
+      const replayBtn = r.has_mcap
+        ? `<button class="btn sm" type="button" data-replay-ep="${esc(r.episode_id)}" data-replay-step="${esc(r.step_key)}" title="Replay recorded .mcap episode in 3D Rerun viewer">Replay</button>`
+        : "";
+      return {attrs: `class="clickrow" tabindex="0" data-open="${esc("ep:" + r.step_key + ":" + r.episode_id)}"`, cells: [
+        {cls: "num mono", h: `#${esc(r.episode_id)}`},
+        esc(r.step_key),
+        {cls: "num muted", h: r.seed !== "" && r.seed != null ? esc(r.seed) : "-"},
+        pill(tone(r.outcome), r.outcome + (r.error_kind ? `, ${r.error_kind}` : "")),
+        {cls: "num", h: closed != null ? `${closed.toFixed(0)}%` : "-"},
+        {cls: "num", h: distStr},
+        {cls: "num", h: r.runtime_s === "" || r.runtime_s == null ? "-" : dur(Number(r.runtime_s))},
+        {cls: "wrap faint", h: `<span title="${esc(r.outcome_info)}">${esc(r.outcome_info)}</span>`},
+        {cls: "num", h: replayBtn},
+      ]};
+    }), "pinhead")}`;
     fitAll();
   }
 
+  $("pg").addEventListener("click", (ev) => {
+    const watchBtn = ev.target.closest("button[data-watch-env]");
+    if (watchBtn) {
+      ev.stopPropagation();
+      watchLiveSlot(watchBtn.dataset.watchEnv, watchBtn.dataset.watchDom, watchBtn.dataset.watchNs, watchBtn.dataset.watchLabel, watchBtn);
+      return;
+    }
+    const replayBtn = ev.target.closest("button[data-replay-ep]");
+    if (replayBtn) {
+      ev.stopPropagation();
+      replayEpisode(replayBtn.dataset.replayEp, replayBtn.dataset.replayStep, replayBtn);
+    }
+  });
+
   $("grid").addEventListener("click", (ev) => {
+    if (ev.target.closest("button[data-watch-env]")) return;
     const cell = ev.target.closest("[data-key]");
     if (!cell) return;
     state.step = state.step === cell.dataset.key ? null : cell.dataset.key;
@@ -1146,6 +1777,7 @@ function runPage(runId) {
     renderRecent();
   });
   $("recent").addEventListener("click", (ev) => {
+    if (ev.target.closest("button[data-watch-env], button[data-replay-ep]")) return;
     const chip = ev.target.closest("[data-outcome]");
     if (chip) { state.outcome = chip.dataset.outcome || null; renderRecent(); return; }
     const det = ev.target.closest("button[data-open]");
@@ -1185,11 +1817,12 @@ function runPage(runId) {
   });
 
   const router = detailRouter((key) => {
-    const at = key.indexOf(":");
-    const kind = key.slice(0, at), id = key.slice(at + 1);
+    const atIdx = key.indexOf(":");
+    const kind = key.slice(0, atIdx), id = key.slice(atIdx + 1);
     if (kind === "ep") {
       const r = [...state.rows, ...(state.detail ? state.detail.recent : [])].find((x) => `${x.step_key}:${x.episode_id}` === id);
-      return r ? {title: `${esc(r.step_key)} <span class="faint">episode ${esc(r.episode_id)}</span>`, fields: omit(r, "step_key", "episode_id")} : null;
+      const actions = r && r.has_mcap ? `<button class="btn sm primary" type="button" data-detail-replay="${esc(r.episode_id)}" data-detail-step="${esc(r.step_key)}">Replay in Rerun</button>` : "";
+      return r ? {title: `${esc(r.step_key)} <span class="faint">episode ${esc(r.episode_id)}</span>`, fields: omit(r, "step_key", "episode_id"), actions} : null;
     }
     if (kind === "step") {
       const c = state.detail ? state.detail.grid.find((x) => x.key === id) : null;
@@ -1197,12 +1830,29 @@ function runPage(runId) {
       return c ? {title: esc(c.key), fields: omit(f ? {...c, error_detail: f.error_detail} : c, "key")} : null;
     }
     if (kind === "slot") {
-      for (const l of state.live) { const s = l.slots.find((x) => x.step_key === id); if (s) return {title: esc(s.step_key), fields: omit({lane: l.lane || "main", ...s}, "step_key")}; }
+      for (const l of state.live) { const s = l.slots.find((x) => x.step_key === id); if (s) return {title: esc(s.step_key), fields: omit({lane: l.lane || "main", ros_domain_id: l.ros_domain_id ?? 0, ...s}, "step_key")}; }
     }
     return null;
   });
+  $("dt").addEventListener("click", (ev) => {
+    const rep = ev.target.closest("button[data-detail-replay]");
+    if (rep) replayEpisode(rep.dataset.detailReplay, rep.dataset.detailStep, rep);
+  });
   clickRows($("pg"), (row) => { if (row.dataset.open) router.open(row.dataset.open); });
   $("hero").addEventListener("click", async (ev) => {
+    if (ev.target.closest("#edit-meta-btn")) {
+      try {
+        const updated = await editRunMetadataModal(runId, state.detail ? state.detail.metadata : {}, BASE);
+        if (updated && state.detail) {
+          state.detail.metadata = updated;
+          renderSummary();
+          conn(`saved metadata for ${runId}`, "on");
+        }
+      } catch (e) {
+        conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad");
+      }
+      return;
+    }
     const btn = ev.target.closest("[data-runact]");
     if (!btn) return;
     const key = btn.dataset.runact;
@@ -1213,9 +1863,9 @@ function runPage(runId) {
     try { await post(`${base}/${key.split("_")[0]}`, {}); conn(`${key.split("_")[0]} ${runId}`, "on"); } catch (e) { conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad"); return; }
     pending.run = true; flush();
   });
-  function applyDetail(d, at) {
-    state.detail = d; state.offset = d.now - at / 1000; state.live = d.live; trackSim(d.live);
-    renderSummary(); renderLanes(); renderGrid(); renderRecent(); router.render();
+  function applyDetail(d, atTime) {
+    state.detail = d; state.offset = d.now - atTime / 1000; state.live = d.live; trackSim(d.live);
+    renderSummary(); renderKpis(); renderLanes(); renderGrid(); renderRecent(); router.render();
   }
   async function loadDetail() { applyDetail(await api(base), Date.now()); }
   async function loadLive() {
@@ -1223,7 +1873,8 @@ function runPage(runId) {
     state.offset = d.now - Date.now() / 1000; state.live = d.live; trackSim(d.live); renderLanes(); renderGrid(); router.render();
   }
   async function loadLogs() { state.logs = (await api(`${base}/log?tail=200`)).logs; renderLogs(); }
-  refits.add(() => { if (state.detail) renderGrid(); });
+  const onResizeGrid = () => { if (state.detail) renderGrid(); };
+  refits.add(onResizeGrid);
 
   const pending = {run: false, live: false};
   let busy = false;
@@ -1245,14 +1896,17 @@ function runPage(runId) {
   if (cachedRun) { applyDetail(cachedRun.d, cachedRun.t); cachedNote(cachedRun); }
   const cachedLog = stash.get(`${base}/log?tail=200`);
   if (cachedLog) { state.logs = cachedLog.d.logs; renderLogs(); }
-  loadOptions().then(() => { if (state.detail) renderSummary(); });
+  api(ROOT + "/api/identity").then((i) => {
+    if (i.runtime) loadOptions().then(() => { if (state.detail) renderSummary(); });
+  }).catch(() => {});
   pending.run = true; flush();
   const events = new EventSource(`${BASE}${base}/events`);
   events.addEventListener("run", () => { pending.run = true; flush(); });
   events.addEventListener("live", () => { pending.live = true; flush(); });
   events.onopen = () => conn("live", "on");
   events.onerror = () => conn("disconnected, retrying", "bad");
-  setInterval(renderLanes, 1000);
+  const laneTimer = setInterval(renderLanes, 1000);
+  setCleanup(() => { events.close(); clearInterval(laneTimer); refits.delete(onResizeGrid); });
 }
 
 function runtimePage() {
@@ -1260,23 +1914,31 @@ function runtimePage() {
   document.title = "Runtime - Arena";
   const st = {snap: null, options: OPT, offset: 0, cam: null, camTimer: null, log: [], busy: false, tasks: {}, form: null, simDisp: [], spawnStop: null};
   const envBtn = (act, text, env, extra, attrs = "") => `<button class="btn sm ctlbtn${extra}" data-act="${act}" data-env="${env}" title="${esc(act === "change" ? "Reset this env after changing its world, seed, task modes or params" : doc(act))}"${attrs}>${text}</button>`;
-  $("main").innerHTML = `<div class="pg" id="pg">
+  $("main").innerHTML = `
     <section class="summary"><div class="sum-top"><div class="hero"><h1>Runtime</h1><div class="meta" id="rt-meta"></div><button class="btn sm danger" id="rt-shutdown" type="button" hidden title="Stop this container's runtime and every env in it">Stop Runtime</button></div><div id="rt-stats" class="stats"></div></div><div id="rt-banner" class="banner"></div></section>
-    <div class="cols">
-      <div class="col">
-        <section class="grow"><h2>Environments <small id="rt-note"></small><span class="spacer"></span><button class="btn sm ctlbtn${destructive("despawn_all") ? " danger" : ""}" data-act="despawn_all" title="${esc(doc("despawn_all"))}">${esc(titleCase("despawn_all"))}</button></h2><div id="rt-envs" class="body scroll"></div></section>
-        <section class="keep" id="cam-box" hidden><h2>Camera <small id="cam-note"></small><span class="spacer"></span><button class="btn sm" id="cam-close" type="button" title="Hide the camera frame">Close Camera</button></h2><div class="body cam"><img id="cam-img" alt="camera"></div></section>
+    <div class="cockpit" id="cockpit">
+      <div class="cockpit-left">
+        <div class="pg" id="pg">
+          <div class="cols">
+            <div class="col">
+              <section class="grow"><h2>Environments <small id="rt-note"></small><span class="spacer"></span><button class="btn sm ctlbtn${destructive("despawn_all") ? " danger" : ""}" data-act="despawn_all" title="${esc(doc("despawn_all"))}">${esc(titleCase("despawn_all"))}</button></h2><div id="rt-envs" class="body scroll"></div></section>
+              <section class="keep" id="cam-box" hidden><h2>Camera <small id="cam-note"></small><span class="spacer"></span><button class="btn sm" id="cam-close" type="button" title="Hide the camera frame">Close Camera</button></h2><div class="body cam"><img id="cam-img" alt="camera"></div></section>
+            </div>
+            <div class="col">
+              <section class="fit"><h2>Spawn envs</h2><div class="body" id="rt-spawn">${loading("Loading options")}</div></section>
+              <section class="fit"><h2>Simulation</h2><div class="body">
+                <div id="rt-sim">${loading("Loading controls")}</div>
+                <div class="ctl note" id="rt-holds"></div>
+                <div class="ctl note" id="rt-lockstep"></div>
+              </div></section>
+              <section class="grow"><h2>Activity</h2><div class="body"><ul class="activity" id="rt-activity"><div class="empty">Actions from this page show up here, with what the runtime answered.</div></ul></div></section>
+            </div>
+          </div>
+        </div>
+        <div id="dt" hidden></div>
       </div>
-      <div class="col">
-        <section class="fit"><h2>Spawn envs</h2><div class="body" id="rt-spawn">${loading("Loading options")}</div></section>
-        <section class="fit"><h2>Simulation</h2><div class="body">
-          <div id="rt-sim">${loading("Loading controls")}</div>
-          <div class="ctl note" id="rt-holds"></div>
-          <div class="ctl note" id="rt-lockstep"></div>
-        </div></section>
-        <section class="grow"><h2>Activity</h2><div class="body"><ul class="activity" id="rt-activity"><div class="empty">Actions from this page show up here, with what the runtime answered.</div></ul></div></section>
-      </div>
-    </div></div><div id="dt" hidden></div>`;
+    </div>`;
+  const viewer = createViewerPane($("cockpit"));
 
   const now = () => Date.now() / 1000 + st.offset;
   const locked = () => !st.snap || !st.snap.running || !!st.snap.benchmark;
@@ -1339,8 +2001,8 @@ function runtimePage() {
   }
 
   const modesText = (ep) => (ep.modes ? Object.entries(ep.modes).filter(([, v]) => v && v.length).map(([k, v]) => `${k}: ${[].concat(v).join(", ")}`).join("; ") : "");
-  const viewButton = (e, off) => ("view" in ((st.options && st.options.actions) || {}) ? envBtn("view", esc(titleCase("view")), e.env_id, "", off) : "");
-  const envActions = (e, off) => `${envBtn("reset", esc(titleCase("reset")), e.env_id, "", off)}${envBtn("change", "Change", e.env_id, "", off)}${viewButton(e, off)}${st.snap.viewport ? `<button class="btn sm" data-cam="${e.env_id}" type="button" title="Show a live camera frame of this env">Camera</button>` : ""}${envBtn("despawn", esc(titleCase("despawn")), e.env_id, destructive("despawn") ? " danger" : "", off)}`;
+  const viewButton = (e) => `<button class="btn sm primary" type="button" data-act="view" data-env="${e.env_id}" title="Stream live 3D Rerun view of env_${e.env_id} over this single HTTP port">View</button>`;
+  const envActions = (e, off) => `${envBtn("reset", esc(titleCase("reset")), e.env_id, "", off)}${envBtn("change", "Change", e.env_id, "", off)}${viewButton(e)}${st.snap.viewport ? `<button class="btn sm" data-cam="${e.env_id}" type="button" title="Show a live camera frame of this env">Camera</button>` : ""}${envBtn("despawn", esc(titleCase("despawn")), e.env_id, destructive("despawn") ? " danger" : "", off)}`;
 
   function renderEnvs() {
     const s = st.snap;
@@ -1509,18 +2171,37 @@ function runtimePage() {
   });
 
   async function viewEnv(envId) {
-    const w = window.open("about:blank", "_blank");
-    if (!w) { conn("the browser blocked the new tab, allow pop-ups for this page", "bad"); return; }
+    const dom = Number((st.snap && st.snap.domain) || 0);
+    const e = envOf(envId);
+    const ns = (e && e.fqn) || `/env_${envId}`;
     const entry = {t: new Date().toLocaleTimeString(), what: `view env ${envId}`, tone: "in_progress"};
     logEntry(entry);
     try {
-      const got = (await post(`/api/runtime/envs/${envId}/view`, {})).result;
-      w.location = got.url;
-      Object.assign(entry, {tone: "ok", msg: got.url});
-    } catch (e) {
-      w.close();
-      Object.assign(entry, {tone: "failed", msg: e.message, hint: e.hint});
-      conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad");
+      if (!locked() && "view" in ((st.options && st.options.actions) || {})) {
+        await post(`/api/runtime/envs/${envId}/view`, {});
+      } else {
+        await post(`/api/rerun/live-view`, {env_id: envId, ros_domain_id: dom, ns});
+      }
+      const src = buildLiveViewerUrl(dom, envId);
+      const world = e && e.episode && e.episode.world ? ` • ${e.episode.world}` : "";
+      viewer.open({
+        mode: "live",
+        labelText: `env_${envId}${world} (domain ${dom})`,
+        src,
+        onStop: async () => {
+          if (!locked() && "view_stop" in ((st.options && st.options.actions) || {})) {
+            await post(`/api/runtime/envs/${envId}/view_stop`, {});
+          } else {
+            await post(`/api/rerun/live-view/stop`, {env_id: envId, ros_domain_id: dom});
+          }
+          conn(`stopped live stream for env_${envId}`, "on");
+        },
+      });
+      Object.assign(entry, {tone: "ok", msg: src});
+      conn(`streaming env_${envId} live`, "on");
+    } catch (err) {
+      Object.assign(entry, {tone: "failed", msg: err.message, hint: err.hint});
+      conn(`${err.message}${err.hint ? ", " + err.hint : ""}`, "bad");
     }
     renderLog();
     load();
@@ -1602,7 +2283,8 @@ function runtimePage() {
   if (st.options) { renderSim(); renderSpawn(); }
   applyTips();
   load();
-  setInterval(load, 1500);
+  const rtTimer = setInterval(load, 1500);
+  setCleanup(() => { clearInterval(rtTimer); clearInterval(st.camTimer); if (st.spawnStop) st.spawnStop(); });
   api(ROOT + "/api/runtime/options").then((o) => {
     const changed = !same(st.options, o);
     OPT = o;
@@ -1815,11 +2497,41 @@ function targetsPage() {
     cachedNote(cachedTargets);
   }
   load();
-  setInterval(load, 1000);
+  const tgTimer = setInterval(load, 1000);
+  setCleanup(() => clearInterval(tgTimer));
+}
+
+function bootHubRoot() {
+  const isRuns = () => location.hash === "#runs" || location.pathname.slice(ROOT.length) === "/runs";
+  let currentTab = "";
+  const route = () => {
+    const want = isRuns() ? "hub-runs" : "targets";
+    if (want === currentTab) return;
+    currentTab = want;
+    nav(want);
+    if (want === "hub-runs") hubRunsPage();
+    else targetsPage();
+  };
+  $("nav").addEventListener("click", (ev) => {
+    const a = ev.target.closest("a[data-nav]");
+    if (!a) return;
+    if (a.dataset.nav === "hub-runs") {
+      ev.preventDefault();
+      if (location.hash !== "#runs") history.pushState(null, "", `${ROOT || ""}/#runs`);
+      route();
+    } else if (a.dataset.nav === "targets") {
+      ev.preventDefault();
+      if (location.hash || location.pathname.slice(ROOT.length) === "/runs") history.pushState(null, "", `${ROOT || ""}/`);
+      route();
+    }
+  });
+  window.addEventListener("hashchange", route);
+  window.addEventListener("popstate", route);
+  route();
 }
 
 const match = PATH.match(/^\/runs\/([^/]+)/);
-if (HUB && !BASE) { nav("targets"); targetsPage(); }
+if (HUB && !BASE) { bootHubRoot(); }
 else if (PATH.startsWith("/runtime")) { nav("runtime"); runtimePage(); }
 else if (match) { nav("runs"); runPage(decodeURIComponent(match[1])); }
 else { nav("runs"); listPage(); }
