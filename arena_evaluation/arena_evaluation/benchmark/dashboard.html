@@ -1346,10 +1346,12 @@ async function listPage() {
   explorer = mountRunsExplorer($("runs"), {hubMode: false, onRefresh: render});
   const setTip = () => { $("new-run").title = doc("start_run", "Start a benchmark run"); };
   setTip();
-  const cachedId = stash.get("/api/identity");
+  const cachedId = stash.get(ROOT + "/api/identity");
   if (cachedId) $("new-run").hidden = !cachedId.d.runtime;
-  api(ROOT + "/api/identity").then((i) => { $("new-run").hidden = !i.runtime; }).catch(() => {});
-  loadOptions().then(setTip);
+  api(ROOT + "/api/identity").then((i) => {
+    $("new-run").hidden = !i.runtime;
+    if (i.runtime) loadOptions().then(setTip);
+  }).catch(() => {});
   $("new-run").addEventListener("click", async () => {
     const o = (await loadOptions()) || {};
     const sug = explorer.suggestions();
@@ -1894,7 +1896,9 @@ function runPage(runId) {
   if (cachedRun) { applyDetail(cachedRun.d, cachedRun.t); cachedNote(cachedRun); }
   const cachedLog = stash.get(`${base}/log?tail=200`);
   if (cachedLog) { state.logs = cachedLog.d.logs; renderLogs(); }
-  loadOptions().then(() => { if (state.detail) renderSummary(); });
+  api(ROOT + "/api/identity").then((i) => {
+    if (i.runtime) loadOptions().then(() => { if (state.detail) renderSummary(); });
+  }).catch(() => {});
   pending.run = true; flush();
   const events = new EventSource(`${BASE}${base}/events`);
   events.addEventListener("run", () => { pending.run = true; flush(); });
