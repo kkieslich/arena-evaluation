@@ -338,7 +338,8 @@ class ProgressLog:
         "error_kind,error_detail,"
         "lockstep_stalls,lockstep_max_stall_s,lockstep_rtf,lockstep_beat_channels,lockstep_ticks,lockstep_beats,lockstep_beats_due,"
         "goal_dist_start,goal_dist_min,path_length,"
-        "integrity"
+        "integrity,"
+        "mcap_episode"
     )
 
     def __init__(self, path: pathlib.Path) -> None:
@@ -371,6 +372,7 @@ class ProgressLog:
         error_kind: StepErrorKind | None = None,
         error_detail: str | None = None,
         lockstep: LockstepSummary | None = None,
+        mcap_episode: str | None = None,
     ) -> None:
         rec = episode_record
         runtime = round(ended_at - started_at, 3)
@@ -409,6 +411,7 @@ class ProgressLog:
                 rec.goal_dist_min,
                 rec.path_length,
                 json.dumps(list(rec.integrity)),
+                mcap_episode or "",
             ]
         )
         self._fh.flush()

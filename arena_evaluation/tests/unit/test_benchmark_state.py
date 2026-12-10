@@ -256,6 +256,7 @@ _HEADERS = [
     "goal_dist_min",
     "path_length",
     "integrity",
+    "mcap_episode",
 ]
 
 

@@ -118,6 +118,7 @@ def _bare_node(**overrides) -> DataRecorderNode:
     node.tf_qos = object()
     node.latched_qos = object()
     node._seen_episodes = set()
+    node._recordings = {}
     node._record_history = {}
     node._written_records = set()
     node.episodes_recorded = 0
@@ -1078,6 +1079,7 @@ def test_start_stop_episode_service_end_to_end(tmp_path, full_node):
 
     assert start_resp.success is True
     assert start_resp.message == "recording episode 0"
+    assert start_resp.recording == "episode_000"
     assert full_node.current_episode_id == 0
     assert full_node.current_sim_episode_id == 11
     ep_dir = full_node.episodes_root / "episode_000"
@@ -1097,6 +1099,7 @@ def test_start_stop_episode_service_end_to_end(tmp_path, full_node):
 
     assert stop_resp.success is True
     assert stop_resp.message == "stopped"
+    assert stop_resp.recording == "episode_000"
     assert full_node.writer is None
     assert (ep_dir / "episode_000.mcap").exists()
     data = yaml.safe_load((ep_dir / "episode_000.yaml").read_text())
