@@ -223,6 +223,7 @@ _EXPECTED_HEADERS = [
     "goal_dist_min",
     "path_length",
     "integrity",
+    "mcap_episode",
 ]
 
 
@@ -241,7 +242,7 @@ def test_progress_log_header_column_count(tmp_path: pathlib.Path):
     with (tmp_path / "progress.csv").open(newline="") as fh:
         reader = csv.reader(fh)
         headers = next(reader)
-    assert len(headers) == 33
+    assert len(headers) == 34
 
 
 def test_progress_log_append(tmp_path: pathlib.Path):
@@ -277,6 +278,7 @@ def test_progress_log_append(tmp_path: pathlib.Path):
         episode_record=rec1,
         started_at=t0,
         ended_at=t0 + 5.0,
+        mcap_episode="episode_000",
     )
     log.append(
         ts_iso=ts,
@@ -319,9 +321,11 @@ def test_progress_log_append(tmp_path: pathlib.Path):
     assert json.loads(r0["params_json"]) == []
     assert r0["error_kind"] == ""
     assert r0["error_detail"] == ""
+    assert r0["mcap_episode"] == "episode_000"
 
     r1 = rows[1]
     assert r1["episode_id"] == "2"
+    assert r1["mcap_episode"] == ""
     assert r1["outcome_state"] == "2"
     assert r1["outcome_info"] == "collision"
     assert r1["error_kind"] == "episode_timeout"

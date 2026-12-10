@@ -571,3 +571,43 @@ def test_await_episode_result_ignores_queued_records_during_long_world_reset(
         return int(res_ok.result.state), int(res_grace.result.state)
 
     assert _drive(tmp_path, body) == (int(EpisodeRecord.SUCCESS), int(EpisodeRecord.FAILED))
+
+
+@pytest.mark.parametrize(
+    ("state", "info", "failed", "weak"),
+    [
+        (EpisodeRecord.NO_TASK, "no robot task", 0, 0),
+        (EpisodeRecord.FAILED, "timeout", 1, 1),
+    ],
+)
+def test_a_no_task_episode_stops_its_recording_and_is_neither_failed_nor_weak(tmp_path: pathlib.Path, state: int, info: str, failed: int, weak: int):
+    """A parked robot in a crowd-only run ends NO_TASK: the runner closes its recording as for any terminal outcome but
+    does not count it failed, nor weak for having closed none of a goal distance it never had."""
+
+    class _ActionClient:
+        async def send_goal(self, _goal: object) -> object:
+            return object()
+
+    async def body(runner: BenchmarkRunner) -> tuple[StepResult, list[tuple[int, int]]]:
+        _with_env_clients(runner, 0)
+        runner._episode_action_clients[0] = typing.cast(typing.Any, _ActionClient())
+        stopped: list[tuple[int, int]] = []
+
+        async def await_result(_ac: object, _handle: object, env_id: int) -> object:
+            runner._episode_records[env_id][7] = EpisodeRecord(episode_id=7, outcome_state=state, outcome_info=info)
+            response = RunEpisode.Impl.GetResultService.Response()
+            response.result.state, response.result.info, response.result.episode_id = state, info, 7
+            return response
+
+        async def stop_recording(env_id: int, episode_id: int, rec: EpisodeRecord) -> None:
+            stopped.append((episode_id, rec.outcome_state))
+
+        runner._await_episode_result = await_result  # type: ignore[method-assign]
+        runner._stop_recording = stop_recording  # type: ignore[method-assign]
+        runner._append_progress = lambda *a, **kw: None  # type: ignore[method-assign]
+        return await runner._run_episodes(_step(episodes=1), 0), stopped
+
+    res, stopped = _drive(tmp_path, body, efficacy=0.5)
+
+    assert stopped == [(7, state)]
+    assert (res.episodes_run, res.episodes_failed, res.episodes_weak) == (1, failed, weak)

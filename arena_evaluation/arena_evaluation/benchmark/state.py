@@ -338,7 +338,8 @@ class ProgressLog:
         "error_kind,error_detail,"
         "lockstep_stalls,lockstep_max_stall_s,lockstep_rtf,lockstep_beat_channels,lockstep_ticks,lockstep_beats,lockstep_beats_due,"
         "goal_dist_start,goal_dist_min,path_length,"
-        "integrity"
+        "integrity,"
+        "mcap_episode"
     )
 
     def __init__(self, path: pathlib.Path) -> None:
@@ -371,6 +372,7 @@ class ProgressLog:
         error_kind: StepErrorKind | None = None,
         error_detail: str | None = None,
         lockstep: LockstepSummary | None = None,
+        mcap_episode: str | None = None,
     ) -> None:
         rec = episode_record
         runtime = round(ended_at - started_at, 3)
@@ -409,6 +411,7 @@ class ProgressLog:
                 rec.goal_dist_min,
                 rec.path_length,
                 json.dumps(list(rec.integrity)),
+                mcap_episode or "",
             ]
         )
         self._fh.flush()
@@ -510,8 +513,11 @@ def _keep_superseded(directory: pathlib.Path, header: list[str], rows: list[list
     os.replace(tmp, path)
 
 
-def _rows_by_column(sources: typing.Iterable[pathlib.Path], header: list[str]) -> list[list[str]]:
-    """Complete rows of current-layout progress csvs; another header raises and is never rewritten."""
+def _rows_by_column(sources: typing.Iterable[pathlib.Path], header: list[str], *, older_layouts: bool = False) -> list[list[str]]:
+    """Complete rows of current-layout progress csvs; another header raises and is never rewritten.
+
+    With `older_layouts` (read-only views), a file whose header is a prefix of the current one, written before the
+    trailing columns existed, reads with those columns empty."""
     rows: list[list[str]] = []
     for source in sources:
         lines = _csv_lines(source)
@@ -521,23 +527,26 @@ def _rows_by_column(sources: typing.Iterable[pathlib.Path], header: list[str]) -
         if not records:
             continue
         source_header = records[0]
-        if source_header != header:
+        older = older_layouts and len(source_header) < len(header) and header[: len(source_header)] == source_header
+        if source_header != header and not older:
             raise ValueError(f"{source}: the progress header is not the current layout; progress.csv is runner state and is not migrated, move the file aside or re-record the run")
-        rows.extend(row for row in records[1:] if len(row) == len(source_header))
+        padding = [""] * (len(header) - len(source_header))
+        rows.extend(row + padding for row in records[1:] if len(row) == len(source_header))
     return rows
 
 
-def _folded_progress(path: pathlib.Path) -> tuple[list[str], list[list[str]]]:
+def _folded_progress(path: pathlib.Path, *, older_layouts: bool = False) -> tuple[list[str], list[list[str]]]:
     sources = [p for p in (path / "progress.csv", *sorted(path.glob("progress.*.csv"))) if p.exists()]
     header = next(csv.reader([ProgressLog._HEADER]))
-    rows = _rows_by_column(sources, header)
+    rows = _rows_by_column(sources, header, older_layouts=older_layouts)
     ts_iso_idx = header.index("ts_iso")
     return header, sorted(_latest_rows(header, rows).values(), key=lambda r: (r[ts_iso_idx], r))
 
 
 def progress_rows(path: pathlib.Path) -> list[dict[str, str]]:
-    """Rows of progress.csv and every lane's progress file, latest per (step_key, episode_id), oldest first, without writing anything."""
-    header, folded = _folded_progress(path)
+    """Rows of progress.csv and every lane's progress file, latest per (step_key, episode_id), oldest first, without writing anything;
+    runs recorded before a trailing column existed read with it empty."""
+    header, folded = _folded_progress(path, older_layouts=True)
     return [dict(zip(header, row, strict=True)) for row in folded]
 
 

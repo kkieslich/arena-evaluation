@@ -22,8 +22,9 @@ ROBOT_TRACKS_TOPIC: Final[str] = "robot_tracks"
 #: A single-sample ground-truth displacement larger than this is a pose jump, m.
 TELEPORT_STEP_M: Final[float] = 1.0
 
-#: ``arena_runtime_msgs/EpisodeRecord`` terminal states: 2 SUCCESS, 3 FAILED, 4 SKIPPED, 5 FATAL.
-RANKABLE_OUTCOME_STATES: Final[frozenset[int]] = frozenset({2, 3})
+#: ``arena_runtime_msgs/EpisodeRecord`` terminal states: 2 SUCCESS, 3 FAILED, 4 SKIPPED, 5 FATAL, 6 NO_TASK. A NO_TASK
+#: episode ran its full budget as asked (a parked robot in a crowd-only run): its measures stand, its success is NULL.
+RANKABLE_OUTCOME_STATES: Final[frozenset[int]] = frozenset({2, 3, 6})
 FATAL_OUTCOME_STATE: Final[int] = 5
 
 

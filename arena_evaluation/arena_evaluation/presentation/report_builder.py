@@ -52,6 +52,8 @@ __all__ = ["BuildResult", "PlotBuildRecord", "ReportBuilder"]
 
 _REPEATED_CELL_EXAMPLES: Final[int] = 3
 
+#: processing.outcome.NO_TASK, the result of an episode that ran its budget with no robot task to finish.
+_NO_TASK_RESULT: Final[str] = "NO_TASK"
 _STATUS_COLS: tuple[str, ...] = (
     "stage",
     "planner",
@@ -140,6 +142,9 @@ def _status_table_data(df: pl.DataFrame) -> dict[str, Any] | None:
     if schema.get("success") is None:
         return None
     rows = df.filter(pl.col("success").is_null())
+    if schema.get("result") is not None:
+        # a NO_TASK episode was evaluated; it has no success to judge
+        rows = rows.filter(pl.col("result").ne_missing(_NO_TASK_RESULT))
     if rows.is_empty():
         return None
     cols = [c for c in _STATUS_COLS if schema.get(c) is not None]

@@ -256,6 +256,7 @@ _HEADERS = [
     "goal_dist_min",
     "path_length",
     "integrity",
+    "mcap_episode",
 ]
 
 
@@ -485,3 +486,19 @@ def test_metadata_excluded_from_config_hash_and_sidecar_keeps_manifest_immutable
     }
     assert manifest_file.read_bytes() == manifest_bytes_before
     assert not (run_dir.path / ".metadata.yaml.tmp").exists()
+
+
+def test_progress_rows_read_a_run_recorded_before_trailing_columns_existed(tmp_path: pathlib.Path):
+    from arena_evaluation.benchmark.state import ProgressLog, progress_rows
+
+    header = ProgressLog._HEADER.split(",")
+    old_header = header[: header.index("mcap_episode")]
+    row = {name: "" for name in old_header} | {"ts_iso": "2026-12-10T09:50:03+00:00", "step_key": "a/s1", "episode_id": "1", "outcome_state": "3"}
+    with (tmp_path / "progress.csv").open("w", newline="") as fh:
+        fh.write(",".join(old_header) + "\n")
+        csv.writer(fh).writerow([row[name] for name in old_header])
+
+    (read,) = progress_rows(tmp_path)
+    assert read["episode_id"] == "1" and read["mcap_episode"] == ""
+    with pytest.raises(ValueError, match="not the current layout"):
+        ProgressLog(tmp_path / "progress.csv")

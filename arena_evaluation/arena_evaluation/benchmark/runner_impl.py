@@ -47,6 +47,7 @@ from .runner_plan import (
     _OUTCOME_LABELS,
     _SIM_STALL_S,
     _SYSTEMIC,
+    _TERMINAL_OUTCOMES,
     ARENA_NODE_FQN,
     STATE_TOPIC,
     _all_steps_grid,
@@ -135,6 +136,7 @@ if typing.TYPE_CHECKING:
         _env_subs: dict[int, list[Subscription]]
         _recorder_clients: dict[int, ClientWrapper]
         _triggered_episodes: dict[int, set[int]]
+        _recordings: dict[int, dict[int, str]]
         _env_holds: bool
         _sim_dead: asyncio.Event
         _sim_dead_reason: str
@@ -382,8 +384,11 @@ class _RunnerEnvMixin(_RunnerHost):
         error = future.exception()
         if error:
             _log.warning(f"[env {env_id}] recorder start_episode({episode_id}) failed: {error}")
-        else:
-            _log.info(f"[env {env_id}] recorder confirmed start of episode {episode_id}")
+            return
+        recording = str(getattr(future.result(), "recording", "") or "")
+        if recording:
+            self._recordings.setdefault(env_id, {})[episode_id] = recording
+        _log.info(f"[env {env_id}] recorder confirmed start of episode {episode_id}" + (f" into {recording}" if recording else ""))
 
     async def _setup_env_clients(self, env_id: int, env_ns_root: str, robot_name: str) -> None:
         """Create per-env action client, queue_episode client, and subscriptions. Idempotent."""
@@ -408,6 +413,7 @@ class _RunnerEnvMixin(_RunnerHost):
         self._tf_namespaces[env_id] = response.values[0].string_value if response.values else ""
         self._recorder_clients[env_id] = self.create_client_wrapper(RecordEpisode, f"{env_ns_root}/start_episode")
         self._triggered_episodes[env_id] = set()
+        self._recordings[env_id] = {}
 
         def _on_record(msg: EpisodeRecord) -> None:
             self._on_episode_record(env_id, msg)
@@ -438,6 +444,7 @@ class _RunnerEnvMixin(_RunnerHost):
         for table in (
             self._tf_namespaces,
             self._triggered_episodes,
+            self._recordings,
             self._episode_records,
             self._env_visible_events,
         ):
@@ -873,6 +880,8 @@ class _RunnerExecMixin(_RunnerExecHost):
                 _log.warning(f"[env {env_id}] recorder stop_episode({episode_id}) timed out")
             else:
                 _log.info(f"[env {env_id}] recorder stopped episode {episode_id} ({state_label})")
+                if recording := str(getattr(response, "recording", "") or ""):
+                    self._recordings.setdefault(env_id, {})[episode_id] = recording
         except Exception as exc:
             _log.warning(f"[env {env_id}] recorder stop_episode({episode_id}) failed: {exc}")
 
@@ -910,6 +919,7 @@ class _RunnerExecMixin(_RunnerExecHost):
             is_reference=step.is_reference,
             reference_type=step.reference_type,
             lockstep=lockstep,
+            mcap_episode=self._recordings.get(env_id, {}).pop(episode_id, None),
         )
 
     async def _run_episodes(self, step: Step, env_id: int, slot_index: int = 0) -> StepResult:
@@ -1056,7 +1066,8 @@ class _RunnerExecMixin(_RunnerExecHost):
                 fraction = closed_fraction(rec.goal_dist_start, rec.goal_dist_min)
                 if rec.goal_dist_start > 0.0:
                     worst_progress = fraction if worst_progress is None else min(worst_progress, fraction)
-                if self._efficacy is not None and rec.outcome_state != EpisodeRecord.SUCCESS and fraction < self._efficacy:
+                # an episode with no robot task (NO_TASK) has no goal to close: it neither fails nor drives weakly
+                if self._efficacy is not None and rec.outcome_state not in (EpisodeRecord.SUCCESS, EpisodeRecord.NO_TASK) and fraction < self._efficacy:
                     episodes_weak += 1
                 _log.info(
                     episode_line(
@@ -1066,12 +1077,7 @@ class _RunnerExecMixin(_RunnerExecHost):
                         ep_ended_wall - ep_started_wall,
                     )
                 )
-                if rec.outcome_state in (
-                    EpisodeRecord.SUCCESS,
-                    EpisodeRecord.FAILED,
-                    EpisodeRecord.SKIPPED,
-                    EpisodeRecord.FATAL,
-                ):
+                if rec.outcome_state in _TERMINAL_OUTCOMES:
                     await self._stop_recording(env_id, episode_id, rec)
                 ep_lockstep = _fold_window()
                 self._append_progress(

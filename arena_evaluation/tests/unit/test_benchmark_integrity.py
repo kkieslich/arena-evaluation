@@ -13,7 +13,7 @@ from arena_evaluation.benchmark.step import Step, StepResult
 
 MOVED = "env_0/jackal moved by hand"
 SPAWNED = "robot jackal spawned by hand"
-OLD_HEADER = ProgressLog._HEADER.removesuffix(",integrity")
+OLD_HEADER = ProgressLog._HEADER.partition(",integrity")[0]
 
 
 def _record(*integrity: str, outcome_state: int = EpisodeRecord.SUCCESS, info: str = "") -> EpisodeRecord:

@@ -528,7 +528,7 @@ function ask({title, html = "", ok = "OK", tip = "", danger = false, wide = fals
   });
 }
 $("ui-cancel").addEventListener("click", () => $("ui-dlg").close("cancel"));
-const OUTCOMES = {"0": "queued", "1": "running", "2": "success", "3": "failed", "4": "skipped", "5": "fatal"};
+const OUTCOMES = {"0": "queued", "1": "running", "2": "success", "3": "failed", "4": "skipped", "5": "fatal", "6": "no_task"};
 function clickRows(container, open) {
   container.addEventListener("click", (ev) => {
     if (ev.target.closest("a, button, select, input, label")) return;
@@ -1511,20 +1511,31 @@ function runPage(runId) {
     }
   }
 
-  async function replayEpisode(epId, stepKey, triggerBtn) {
+  async function replayEpisode(folder, stepKey, triggerBtn, epLabel = "") {
+    if (!folder) return;
     const origText = triggerBtn ? triggerBtn.textContent : "";
-    if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = "Loading..."; }
-    conn(`preparing Rerun replay for episode ${epId}...`, "on");
+    const disp = epLabel ? `#${epLabel} (${folder})` : folder;
+    const statusUrl = `${BASE}${base}/episodes/${encodeURIComponent(folder)}/replay/status`;
+    if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = "Converting..."; }
     try {
-      await post(`${base}/episodes/${encodeURIComponent(epId)}/replay`, {});
-      const src = buildReplayViewerUrl(runId, epId);
-      const padId = /^\d+$/.test(String(epId)) ? String(epId).padStart(3, "0") : String(epId);
+      // the conversion runs as a background job; poll it instead of holding a request open for minutes
+      let job = await post(`${base}/episodes/${encodeURIComponent(folder)}/replay`, {});
+      while (job.state === "running") {
+        const pctDone = Math.round((job.progress || 0) * 100);
+        if (triggerBtn) triggerBtn.textContent = `Converting ${pctDone}%`;
+        conn(`converting ${disp} for replay: ${pctDone}% (${dur(job.elapsed_s || 0)})`, "on");
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const r = await fetch(statusUrl, {cache: "no-store"});
+        job = await r.json();
+        if (!r.ok) throw Object.assign(new Error(job.error || r.statusText), {hint: job.hint});
+      }
+      if (job.state !== "done") throw Object.assign(new Error(job.error || `replay of ${disp} ${job.state}`), {hint: job.hint});
       viewer.open({
         mode: "replay",
-        labelText: `Episode #${padId}${stepKey ? " • " + stepKey : ""}`,
-        src,
+        labelText: `Episode ${disp}${stepKey ? " • " + stepKey : ""}`,
+        src: buildReplayViewerUrl(runId, folder),
       });
-      conn(`replaying episode #${padId}`, "on");
+      conn(`replaying episode ${disp}`, "on");
     } catch (e) {
       conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad");
     } finally {
@@ -1574,7 +1585,7 @@ function runPage(runId) {
     const totalEps = kpis.reduce((a, k) => a + (k.episodes || 0), 0);
     $("kpis-note").textContent = totalEps ? `${totalEps} regular episode${totalEps === 1 ? "" : "s"}` : "waiting for first completed episode";
     const rows = kpis.map((k) => {
-      const sr = k.success_rate != null ? `${(k.success_rate * 100).toFixed(1)}%` : "-";
+      const sr = k.success_rate != null ? `${(k.success_rate * 100).toFixed(1)}%` : k.no_task ? "n/a · no task" : "-";
       const srTone = k.success_rate == null ? "pending" : k.success_rate >= 0.75 ? "ok" : k.success_rate >= 0.4 ? "partial" : "failed";
       const gp = k.mean_goal_progress != null ? `${(k.mean_goal_progress * 100).toFixed(1)}%` : "-";
       const dist = k.mean_path_length_m != null ? `<span title="Total: ${k.total_path_length_m.toFixed(1)} m">${k.mean_path_length_m.toFixed(1)}</span>` : "-";
@@ -1587,7 +1598,7 @@ function runPage(runId) {
       return {cells: [
         `<b>${esc(k.contestant)}</b>`,
         {cls: "tone-ok", h: `<span class="mini" style="width:54px"><span style="width:${pct(k.episodes, k.planned)}%"></span></span>${k.episodes}<span class="faint">/${k.planned}</span>`},
-        k.episodes > 0 ? `${pill(srTone, sr)} <span class="faint">${k.success}/${k.episodes}</span>` : `<span class="faint">-</span>`,
+        k.episodes > 0 ? `${pill(srTone, sr)}${k.episodes > (k.no_task || 0) ? ` <span class="faint">${k.success}/${k.episodes - (k.no_task || 0)}</span>` : ""}` : `<span class="faint">-</span>`,
         {cls: `num ${k.timeouts ? "bad" : "faint"}`, h: String(k.timeouts || 0)},
         {cls: "num", h: gp},
         {cls: "num", h: dist},
@@ -1703,7 +1714,7 @@ function runPage(runId) {
 
   async function renderRecent() {
     const d = state.detail; if (!d) return;
-    const tone = (o) => (o === "success" ? "ok" : o === "skipped" ? "skipped" : ["running", "queued"].includes(o) ? "running" : "failed");
+    const tone = (o) => (o === "success" ? "ok" : ["skipped", "no_task"].includes(o) ? "skipped" : ["running", "queued"].includes(o) ? "running" : "failed");
     let rows = d.recent, note = "";
     const step = state.step, outcome = state.outcome;
     if (step || outcome) {
@@ -1737,7 +1748,7 @@ function runPage(runId) {
       const distNum = Number(r.path_length);
       const distStr = r.path_length !== "" && r.path_length != null && Number.isFinite(distNum) ? `${distNum.toFixed(1)}` : "-";
       const replayBtn = r.has_mcap
-        ? `<button class="btn sm" type="button" data-replay-ep="${esc(r.episode_id)}" data-replay-step="${esc(r.step_key)}" title="Replay recorded .mcap episode in 3D Rerun viewer">Replay</button>`
+        ? `<button class="btn sm" type="button" data-replay-ep="${esc(r.mcap_episode)}" data-replay-label="${esc(r.episode_id)}" data-replay-step="${esc(r.step_key)}" title="Replay the recorded ${esc(r.mcap_episode)} in the 3D Rerun viewer">Replay</button>`
         : "";
       return {attrs: `class="clickrow" tabindex="0" data-open="${esc("ep:" + r.step_key + ":" + r.episode_id)}"`, cells: [
         {cls: "num mono", h: `#${esc(r.episode_id)}`},
@@ -1764,7 +1775,7 @@ function runPage(runId) {
     const replayBtn = ev.target.closest("button[data-replay-ep]");
     if (replayBtn) {
       ev.stopPropagation();
-      replayEpisode(replayBtn.dataset.replayEp, replayBtn.dataset.replayStep, replayBtn);
+      replayEpisode(replayBtn.dataset.replayEp, replayBtn.dataset.replayStep, replayBtn, replayBtn.dataset.replayLabel);
     }
   });
 
@@ -1821,7 +1832,7 @@ function runPage(runId) {
     const kind = key.slice(0, atIdx), id = key.slice(atIdx + 1);
     if (kind === "ep") {
       const r = [...state.rows, ...(state.detail ? state.detail.recent : [])].find((x) => `${x.step_key}:${x.episode_id}` === id);
-      const actions = r && r.has_mcap ? `<button class="btn sm primary" type="button" data-detail-replay="${esc(r.episode_id)}" data-detail-step="${esc(r.step_key)}">Replay in Rerun</button>` : "";
+      const actions = r && r.has_mcap ? `<button class="btn sm primary" type="button" data-detail-replay="${esc(r.mcap_episode)}" data-detail-label="${esc(r.episode_id)}" data-detail-step="${esc(r.step_key)}">Replay in Rerun</button>` : "";
       return r ? {title: `${esc(r.step_key)} <span class="faint">episode ${esc(r.episode_id)}</span>`, fields: omit(r, "step_key", "episode_id"), actions} : null;
     }
     if (kind === "step") {
@@ -1836,7 +1847,7 @@ function runPage(runId) {
   });
   $("dt").addEventListener("click", (ev) => {
     const rep = ev.target.closest("button[data-detail-replay]");
-    if (rep) replayEpisode(rep.dataset.detailReplay, rep.dataset.detailStep, rep);
+    if (rep) replayEpisode(rep.dataset.detailReplay, rep.dataset.detailStep, rep, rep.dataset.detailLabel);
   });
   clickRows($("pg"), (row) => { if (row.dataset.open) router.open(row.dataset.open); });
   $("hero").addEventListener("click", async (ev) => {

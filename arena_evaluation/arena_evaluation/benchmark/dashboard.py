@@ -22,9 +22,12 @@ import typing
 import urllib.parse
 import urllib.request
 
+import yaml
+
 from arena_evaluation.storage.config_layout import find_rendered_reports, run_reports_root
 from arena_evaluation.storage.star_schema import has_star_schema
 
+from .replay_jobs import ReplayJobs
 from .rerun_proxy import ControlError
 
 if typing.TYPE_CHECKING:
@@ -52,8 +55,11 @@ OUTCOMES = {
     "3": "failed",
     "4": "skipped",
     "5": "fatal",
+    # ran its full budget with no robot task to finish (a parked robot in a crowd-only run): neither success nor failure
+    "6": "no_task",
 }
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+_EP_FOLDER_RE = re.compile(r"^episode_[A-Za-z0-9._-]+$")
 _LIVE_PREFIX_RE = re.compile(r"^/api/rerun/live/[^/]+/[^/]+")
 _WILDCARD_HOSTS = ("", "0.0.0.0", "::")
 _PAGE = pathlib.Path(__file__).with_name("dashboard.html")
@@ -131,16 +137,49 @@ def rendered_report_paths(path: pathlib.Path) -> list[str]:
     return [report.relative_to(reports_dir).as_posix() for report in find_rendered_reports(path)]
 
 
-def has_episode_mcap(path: pathlib.Path, episode_id: object) -> bool:
-    """True when `<run_dir>/episodes/episode_NNN/episode_NNN.mcap` exists."""
+def has_episode_mcap(path: pathlib.Path, folder: str) -> bool:
+    """True when `<run_dir>/episodes/<folder>/<folder>.mcap` exists for an `episode_*` recording folder."""
+    return bool(_EP_FOLDER_RE.match(folder)) and (path / "episodes" / folder / f"{folder}.mcap").is_file()
+
+
+_LEGACY_LOCK = threading.Lock()
+_LEGACY_CACHE: dict[pathlib.Path, tuple[int, dict[tuple[str, str, str, str], str]]] = {}
+
+
+def _legacy_recordings(path: pathlib.Path) -> dict[tuple[str, str, str, str], str]:
+    """For runs recorded before progress rows named their `mcap_episode`: (contestant, stage, task-generator episode id,
+    is_reference) -> folder, read from the episode yamls; a key two folders share (several envs) is left out."""
+    episodes = path / "episodes"
     try:
-        num = int(str(episode_id))
-    except (TypeError, ValueError):
-        return False
-    if num < 0:
-        return False
-    name = f"episode_{num:03d}"
-    return (path / "episodes" / name / f"{name}.mcap").is_file()
+        stamp = episodes.stat().st_mtime_ns
+    except OSError:
+        return {}
+    with _LEGACY_LOCK:
+        if (cached := _LEGACY_CACHE.get(path)) is not None and cached[0] == stamp:
+            return cached[1]
+    found: dict[tuple[str, str, str, str], list[str]] = collections.defaultdict(list)
+    for meta_path in sorted(episodes.glob("episode_*/episode_*.yaml")):
+        with contextlib.suppress(OSError, yaml.YAMLError, AttributeError):
+            meta = yaml.safe_load(meta_path.read_text()) or {}
+            key = (str(meta.get("planner", "")), str(meta.get("stage", "")), str(meta.get("task_generator_episode_id", "")), str(bool(meta.get("is_reference", False))).lower())
+            found[key].append(meta_path.parent.name)
+    mapping = {key: folders[0] for key, folders in found.items() if len(folders) == 1}
+    with _LEGACY_LOCK:
+        _LEGACY_CACHE[path] = (stamp, mapping)
+    return mapping
+
+
+def recording_folder(path: pathlib.Path, row: typing.Mapping[str, str]) -> str:
+    """The row's recording folder: its `mcap_episode` column, or for older runs the episode yaml that names its task."""
+    if folder := row.get("mcap_episode") or "":
+        return folder
+    key = (row.get("contestant", ""), row.get("stage", ""), row.get("episode_id", ""), row.get("is_reference", "false"))
+    return _legacy_recordings(path).get(key, "")
+
+
+def _with_recording(path: pathlib.Path, row: typing.Mapping[str, str]) -> dict[str, typing.Any]:
+    folder = recording_folder(path, row)
+    return {"mcap_episode": folder, "has_mcap": has_episode_mcap(path, folder)}
 
 
 def _float_or_none(raw: object) -> float | None:
@@ -185,6 +224,7 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
         n_eps = len(c_rows)
         success = 0
         failed = 0
+        no_task = 0
         timeouts = 0
         goal_progress: list[float] = []
         path_lengths: list[float] = []
@@ -199,7 +239,9 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
                 success += 1
             elif outcome in ("failed", "fatal"):
                 failed += 1
-            if row.get("outcome_info", "").strip().lower() == "timeout":
+            elif outcome == "no_task":
+                no_task += 1
+            if outcome != "no_task" and row.get("outcome_info", "").strip().lower() == "timeout":
                 timeouts += 1
 
             g_start = _float_or_none(row.get("goal_dist_start"))
@@ -236,8 +278,10 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
                 "planned": planned_count,
                 "success": success,
                 "failed": failed,
+                "no_task": no_task,
                 "timeouts": timeouts,
-                "success_rate": round(success / n_eps, 4) if n_eps > 0 else None,
+                # over the episodes that had a robot task: a NO_TASK episode is neither a success nor a failure
+                "success_rate": round(success / (n_eps - no_task), 4) if n_eps > no_task else None,
                 "mean_goal_progress": round(sum(goal_progress) / len(goal_progress), 4) if goal_progress else None,
                 "mean_path_length_m": round(sum(path_lengths) / len(path_lengths), 3) if path_lengths else None,
                 "total_path_length_m": round(sum(path_lengths), 3),
@@ -393,7 +437,7 @@ def run_detail(path: pathlib.Path, now: float | None = None) -> dict[str, typing
                 "goal_dist_start": row.get("goal_dist_start", ""),
                 "goal_dist_min": row.get("goal_dist_min", ""),
                 "path_length": row.get("path_length", ""),
-                "has_mcap": has_episode_mcap(path, row.get("episode_id")),
+                **_with_recording(path, row),
             }
             for row in rows[-RECENT_ROWS:][::-1]
         ],
@@ -488,6 +532,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
         self.data_root = data_root.resolve()
         self.runtime = runtime
         self.stopping = threading.Event()
+        self.replays = ReplayJobs()
         super().__init__(address, _Handler)
 
     def run_dir(self, run_id: str) -> pathlib.Path:
@@ -506,6 +551,7 @@ class DashboardServer(http.server.ThreadingHTTPServer):
 
     def shutdown(self) -> None:
         self.stopping.set()
+        self.replays.close()
         super().shutdown()
 
 
@@ -623,9 +669,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"run_id": run_path.name, "metadata": saved})
                 return
             if len(parts) == 6 and parts[:2] == ["api", "runs"] and parts[3] == "episodes" and parts[5] == "replay":
-                from .rerun_proxy import prepare_episode_replay
-
-                self._json(prepare_episode_replay(self.dashboard.run_dir(parts[2]), parts[4]))
+                self._json(self.dashboard.replays.start(self.dashboard.run_dir(parts[2]), parts[4]).payload(), 202)
                 return
             if len(parts) == 4 and parts[:2] == ["api", "runs"] and parts[3] == "live-view":
                 from .rerun_proxy import start_live_view_payload
@@ -759,7 +803,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if "step" in query:
                 rows = [row for row in rows if row["step_key"] == query["step"][0]]
             last = _int(query, "last", 200)
-            sliced = [row | {"has_mcap": has_episode_mcap(path, row.get("episode_id"))} for row in rows[-last:]]
+            sliced = [row | _with_recording(path, row) for row in rows[-last:]]
             self._json({"n_rows": len(rows), "rows": sliced}, head_only=head_only)
         elif rest == ["log"]:
             self._json({"logs": log_tail(path, _int(query, "tail", 200))}, head_only=head_only)
@@ -767,12 +811,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._events(path, head_only=head_only)
         elif len(rest) >= 2 and rest[0] == "reports":
             self._report_file(path, rest[1:], head_only=head_only)
+        elif len(rest) == 4 and rest[0] == "episodes" and rest[2:] == ["replay", "status"]:
+            self._json(self.dashboard.replays.status(path, rest[1]), head_only=head_only)
         elif len(rest) == 3 and rest[0] == "episodes" and rest[2] == "replay.rrd":
-            from .rerun_proxy import convert_episode_rrd, resolve_episode_dir, stream_file_with_range
+            from .rerun_proxy import stream_file_with_range
 
-            ep_dir = resolve_episode_dir(path, rest[1])
-            rrd = convert_episode_rrd(ep_dir)
-            stream_file_with_range(self, rrd, "application/octet-stream", head_only=head_only)
+            stream_file_with_range(self, self.dashboard.replays.finished_rrd(path, rest[1]), "application/octet-stream", head_only=head_only)
         else:
             self._json({"error": f"no endpoint {'/'.join(rest)} on a run"}, 404, head_only=head_only)
 

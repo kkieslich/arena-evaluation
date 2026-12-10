@@ -16,7 +16,7 @@ from arena_evaluation.processing.metrics.safety.contact_attribution import (
     ROBOT_COLLISION_CONTACTS_TOPIC,
     ROBOT_COLLISION_EVENTS_TOPIC,
 )
-from arena_evaluation.processing.outcome import UNRESOLVED, outcome_verdict
+from arena_evaluation.processing.outcome import NO_TASK, UNRESOLVED, outcome_verdict
 from arena_evaluation.storage.registry import MetricScope, NullReason, define_metric
 from arena_evaluation.storage.schemas import AlignedEpisodeBundle
 
@@ -186,6 +186,9 @@ class CollisionMetricsCalculator(BaseMetricCalculator):
         if result == UNRESOLVED:
             success_value: bool | None = None
             success_reason: str | None = NullReason.NOT_RECORDED.value
+        elif result == NO_TASK:
+            success_value = None
+            success_reason = NullReason.NOT_APPLICABLE.value
         elif collision_amount is None:
             success_value = None
             success_reason = NullReason.NO_SAMPLES.value

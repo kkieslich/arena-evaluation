@@ -15,3 +15,5 @@ string outcome_info
 ---
 bool success
 string message
+# The episode's recording folder under the run's episodes/ (episode_NNN), empty when the recorder holds none for it.
+string recording

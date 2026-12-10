@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import html
 import http.server
-import importlib
 import inspect
 import io
 import mimetypes
@@ -14,8 +13,6 @@ import pathlib
 import re
 import select
 import socket
-import subprocess
-import sys
 import threading
 import time
 import typing
@@ -292,76 +289,6 @@ def resolve_episode_dir(run_dir: pathlib.Path, episode_token: str) -> pathlib.Pa
         if candidate.is_relative_to(episodes_root) and candidate.is_dir():
             return candidate
     raise ControlError(404, f"no episode {episode_token!r} in run {run_dir.name!r}")
-
-
-def convert_episode_rrd(episode_dir: pathlib.Path) -> pathlib.Path:
-    """Convert an episode directory's `.mcap` recording into `.rrd` via `rerun_utils`, with CLI fallback."""
-    try:
-        replay_mod = importlib.import_module("rerun_utils.mcap_replay")
-        ensure_episode_rrd = typing.cast(
-            "typing.Callable[[pathlib.Path], pathlib.Path | str] | None",
-            getattr(replay_mod, "ensure_episode_rrd", None),
-        )
-    except ImportError:
-        ensure_episode_rrd = None
-
-    if ensure_episode_rrd is not None:
-        try:
-            rrd = pathlib.Path(ensure_episode_rrd(episode_dir))
-        except Exception as exc:
-            raise ControlError(
-                409,
-                f"failed to convert {episode_dir.name} to Rerun .rrd: {exc}",
-                "verify the episode .mcap recording is intact",
-            ) from exc
-    else:
-        commands = (
-            ["ros2", "run", "rerun_utils", "mcap_to_rrd", str(episode_dir)],
-            [sys.executable, "-m", "rerun_utils.scripts.mcap_to_rrd", str(episode_dir)],
-            *([["python3", "-m", "rerun_utils.scripts.mcap_to_rrd", str(episode_dir)]] if pathlib.Path(sys.executable).name != "python3" else []),
-        )
-        rrd = None
-        last_error = "mcap_to_rrd unavailable"
-        for argv in commands:
-            try:
-                proc = subprocess.run(argv, capture_output=True, text=True, check=True, timeout=180)
-            except FileNotFoundError as exc:
-                last_error = str(exc)
-                continue
-            except subprocess.CalledProcessError as exc:
-                detail = (exc.stderr or exc.stdout or "").strip()
-                last_error = detail.splitlines()[-1] if detail else f"exit code {exc.returncode}"
-                continue
-            except subprocess.TimeoutExpired:
-                raise ControlError(504, f"converting {episode_dir.name} to .rrd timed out after 180s") from None
-            lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-            if lines:
-                cand = pathlib.Path(lines[-1])
-                if cand.is_file():
-                    rrd = cand
-                    break
-                last_error = f"converter output {lines[-1]!r} is not a file"
-        if rrd is None:
-            raise ControlError(
-                409,
-                f"cannot build Rerun replay for {episode_dir.name}: {last_error}",
-                "ensure rerun_utils (mcap_replay / mcap_to_rrd) is installed and the episode has a .mcap file",
-            )
-    if not rrd.is_file():
-        raise ControlError(409, f"Rerun replay file {rrd} was not produced for {episode_dir.name}")
-    return rrd
-
-
-def prepare_episode_replay(run_dir: pathlib.Path, episode_token: str) -> dict[str, typing.Any]:
-    ep_dir = resolve_episode_dir(run_dir, episode_token)
-    rrd = convert_episode_rrd(ep_dir)
-    quoted_run = urllib.parse.quote(run_dir.name, safe="")
-    quoted_ep = urllib.parse.quote(episode_token, safe="")
-    return {
-        "rrd_path": f"/api/runs/{quoted_run}/episodes/{quoted_ep}/replay.rrd",
-        "viewer_path": "/api/rerun/viewer/",
-        "size_bytes": rrd.stat().st_size,
-    }
 
 
 def stream_file_with_range(

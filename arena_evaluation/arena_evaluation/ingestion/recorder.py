@@ -177,12 +177,14 @@ _OUTCOME_LABELS = {
     3: "FAILED",
     4: "SKIPPED",
     5: "FATAL",
+    6: "NO_TASK",
 }
 _TERMINAL_OUTCOMES = {
     EpisodeRecord.SUCCESS,
     EpisodeRecord.FAILED,
     EpisodeRecord.SKIPPED,
     EpisodeRecord.FATAL,
+    EpisodeRecord.NO_TASK,
 }
 
 _EPISODE_HISTORY_QOS = QoSProfile(
@@ -398,6 +400,8 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
         self.is_shutting_down = False
         self.episodes_recorded = 0
         self._seen_episodes = set()
+        # task-generator episode id -> its recording folder under episodes/, which the runner writes into progress.csv
+        self._recordings: dict[int, str] = {}
         self._record_history: dict[int, dict[int, EpisodeRecord]] = {}
         self._written_records: set[tuple[int, int]] = set()
         self.recorded_topics: set[str] = set()
@@ -517,6 +521,7 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
         self._throttle_gates.clear()
 
         ep_name = f"episode_{global_episode_id:03d}"
+        self._recordings[episode_id] = ep_name
         buffered = self._pre_clock_buffer
         if buffered:
             kept = [entry for entry in buffered if entry[0].strip("/") in self.latched_topic_names]
@@ -792,6 +797,7 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
             self._begin_episode(episode_id, source="runner")
             response.success = True
             response.message = f"recording episode {self.current_episode_id}"
+            response.recording = self._recordings.get(episode_id, "")
         elif command == request.COMMAND_STOP:  # pyright: ignore[reportAttributeAccessIssue]
             self._log_info(f"stop_episode service called: episode_id={episode_id} outcome={request.outcome_state}")
             self._stop_episode(
@@ -801,6 +807,7 @@ class DataRecorderNode(ROSParamServer, EpisodeWriter):
             )
             response.success = True
             response.message = "stopped"
+            response.recording = self._recordings.get(episode_id, "")
         else:
             response.success = False
             response.message = f"unknown command {command}"

@@ -49,7 +49,7 @@ async def evaluation_record_start(episode_id: Annotated[int, pydantic.Field(ge=0
 async def evaluation_record_stop(
     episode_id: Annotated[int, pydantic.Field(ge=0)],
     outcome: Annotated[
-        Literal["success", "failed", "skipped", "fatal"],
+        Literal["success", "failed", "skipped", "fatal", "no_task"],
         pydantic.Field(description="terminal outcome stored in the episode metadata"),
     ],
     *,

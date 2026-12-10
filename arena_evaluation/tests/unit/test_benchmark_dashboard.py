@@ -22,7 +22,7 @@ from collections.abc import Iterator
 import pytest
 from arena_runtime.env.task_layer import encode_modes
 
-from arena_evaluation.benchmark import dashboard, runner
+from arena_evaluation.benchmark import dashboard, replay_jobs, runner
 from arena_evaluation.benchmark.progress_display import BenchmarkProgressDisplay
 from arena_evaluation.benchmark.runner import cli_main
 from arena_evaluation.benchmark.state import Manifest, RunDir
@@ -609,6 +609,7 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         started_at=0.0,
         ended_at=5.0,
         lockstep=ls,
+        mcap_episode="episode_000",
     )
     run.progress.append(
         ts_iso=(now - datetime.timedelta(seconds=10)).isoformat(),
@@ -649,6 +650,7 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         "planned": 3,
         "success": 1,
         "failed": 1,
+        "no_task": 0,
         "timeouts": 1,
         "success_rate": 0.5,
         "mean_goal_progress": 0.75,
@@ -663,6 +665,35 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
     by_ep = {row["episode_id"]: row for row in detail["recent"]}
     assert by_ep["0"]["has_mcap"] is True and by_ep["1"]["has_mcap"] is False
     assert dashboard.has_episode_mcap(run.path, "not-a-number") is False
+
+
+def _kpi_row(contestant: str, outcome_state: int, outcome_info: str) -> dict[str, str]:
+    return {"contestant": contestant, "step_key": f"{contestant}/s1", "is_reference": "False", "outcome_state": str(outcome_state), "outcome_info": outcome_info}
+
+
+def test_contestant_kpis_count_no_task_apart_from_success_failure_and_timeouts():
+    """A parked robot in a crowd-only run ends NO_TASK: it is neither a failure nor a timeout and leaves the
+    success-rate denominator, so a crowd-only contestant has no success rate at all."""
+    stage = {"name": "s1", "episodes": 4}
+    manifest = types.SimpleNamespace(
+        steps=[
+            {"key": "dwb/s1", "contestant": {"name": "dwb"}, "stage": stage, "episodes_planned": 4},
+            {"key": "crowd/s1", "contestant": {"name": "crowd"}, "stage": stage, "episodes_planned": 2},
+        ]
+    )
+    rows = [
+        _kpi_row("dwb", 2, "finished after 3.0s"),
+        _kpi_row("dwb", 3, "timeout"),
+        _kpi_row("dwb", 6, "no robot task"),
+        _kpi_row("dwb", 6, "no robot task"),
+        _kpi_row("crowd", 6, "no robot task"),
+        _kpi_row("crowd", 6, "no robot task"),
+    ]
+    kpis = {entry["contestant"]: entry for entry in dashboard.contestant_kpis(manifest, rows)}
+    dwb, crowd = kpis["dwb"], kpis["crowd"]
+    assert (dwb["episodes"], dwb["success"], dwb["failed"], dwb["no_task"], dwb["timeouts"], dwb["success_rate"]) == (4, 1, 1, 2, 1, 0.5)
+    assert (crowd["episodes"], crowd["success"], crowd["failed"], crowd["no_task"], crowd["timeouts"], crowd["success_rate"]) == (2, 0, 0, 2, 0, None)
+    assert dashboard.OUTCOMES["6"] == "no_task"
 
 
 def test_reports_serving_and_path_traversal_protection(
@@ -699,35 +730,77 @@ def test_reports_serving_and_path_traversal_protection(
         assert t_code == 404, bad_subpath
 
 
-def test_episode_replay_conversion_and_byte_range_streaming(
+_FAKE_CONVERTER = """
+import pathlib, sys, time
+ep = pathlib.Path(sys.argv[1]); gate = pathlib.Path(sys.argv[2])
+print("progress 0.25", flush=True)
+while not gate.exists():
+    time.sleep(0.02)
+if gate.read_text() == "fail":
+    print("mcap is truncated", flush=True)
+    sys.exit(3)
+out = ep / f"{ep.name}.rrd"
+out.write_bytes(b"RRD2-FAKE-RECORDING-STREAM-0123456789ABCDEF")
+print("progress 1.0", flush=True)
+print(out, flush=True)
+"""
+
+
+def _fake_replays(tmp_path: pathlib.Path) -> tuple[replay_jobs.ReplayJobs, pathlib.Path, list[pathlib.Path]]:
+    script, gate = tmp_path / "fake_mcap_to_rrd.py", tmp_path / "gate"
+    script.write_text(_FAKE_CONVERTER)
+    calls: list[pathlib.Path] = []
+
+    def commands(ep_dir: pathlib.Path) -> list[list[str]]:
+        calls.append(ep_dir)
+        return [[sys.executable, str(script), str(ep_dir), str(gate)]]
+
+    return replay_jobs.ReplayJobs(commands), gate, calls
+
+
+def _wait_state(server: dashboard.DashboardServer, path: str, state: str) -> dict:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        code, raw = _get(server, path)
+        body = json.loads(raw)
+        assert code == 200
+        if body["state"] == state:
+            return body
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never reached {state}: {body}")
+
+
+def test_episode_replay_runs_as_one_background_job_and_serves_only_its_finished_file(
     server: dashboard.DashboardServer,
     run_dir: RunDir,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
 ):
     ep_dir = run_dir.path / "episodes" / "episode_000"
     ep_dir.mkdir(parents=True)
+    server.replays, gate, calls = _fake_replays(tmp_path)
+    base = f"/api/runs/{RUN_ID}/episodes/episode_000"
     payload = b"RRD2-FAKE-RECORDING-STREAM-0123456789ABCDEF"
-    rrd_file = ep_dir / "episode_000.rrd"
 
-    fake_mod = types.ModuleType("rerun_utils.mcap_replay")
-    calls: list[pathlib.Path] = []
+    assert json.loads(_get(server, f"{base}/replay/status")[1])["state"] == "none"
+    post_code, job = _post_json(server, f"{base}/replay", {})
+    assert post_code == 202
+    assert job["state"] == "running" and job["rrd_path"] == f"{base}/replay.rrd" and job["viewer_path"] == "/api/rerun/viewer/"
+    again_code, again = _post_json(server, f"{base}/replay", {})
+    assert again_code == 202 and again["job_id"] == job["job_id"]
+    running = _wait_state(server, f"{base}/replay/status", "running")
+    deadline = time.monotonic() + 10
+    while running["progress"] < 0.25 and time.monotonic() < deadline:
+        running = json.loads(_get(server, f"{base}/replay/status")[1])
+    assert running["progress"] == 0.25
+    rrd_code, rrd_body = _get(server, f"{base}/replay.rrd")
+    assert rrd_code == 409 and "still converting" in json.loads(rrd_body)["error"]
 
-    def _fake_ensure(target_dir: pathlib.Path) -> pathlib.Path:
-        calls.append(pathlib.Path(target_dir))
-        rrd_file.write_bytes(payload)
-        return rrd_file
-
-    fake_mod.ensure_episode_rrd = _fake_ensure  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "rerun_utils", types.ModuleType("rerun_utils"))
-    monkeypatch.setitem(sys.modules, "rerun_utils.mcap_replay", fake_mod)
-
-    post_code, post_res = _post_json(server, f"/api/runs/{RUN_ID}/episodes/0/replay", {})
-    assert post_code == 200
-    assert post_res["rrd_path"] == f"/api/runs/{RUN_ID}/episodes/0/replay.rrd"
-    assert post_res["viewer_path"] == "/api/rerun/viewer/"
+    gate.write_text("go")
+    done = _wait_state(server, f"{base}/replay/status", "done")
+    assert done["progress"] == 1.0 and done["size_bytes"] == len(payload) and done["job_id"] == job["job_id"]
     assert calls == [ep_dir.resolve()]
 
-    base_url = f"http://127.0.0.1:{server.server_address[1]}/api/runs/{RUN_ID}/episodes/0/replay.rrd"
+    base_url = f"http://127.0.0.1:{server.server_address[1]}{base}/replay.rrd"
     with urllib.request.urlopen(base_url, timeout=5) as resp:
         assert resp.status == 200
         assert resp.headers.get("Content-Type") == "application/octet-stream"
@@ -750,6 +823,47 @@ def test_episode_replay_conversion_and_byte_range_streaming(
     with pytest.raises(urllib.error.HTTPError) as exc_info:
         urllib.request.urlopen(bad_range, timeout=5)
     assert exc_info.value.code == 416
+
+
+def test_episode_replay_never_converts_on_get_and_reports_a_failed_job(
+    server: dashboard.DashboardServer,
+    run_dir: RunDir,
+    tmp_path: pathlib.Path,
+):
+    (run_dir.path / "episodes" / "episode_001").mkdir(parents=True)
+    server.replays, gate, calls = _fake_replays(tmp_path)
+    base = f"/api/runs/{RUN_ID}/episodes/episode_001"
+    code, body = _get(server, f"{base}/replay.rrd")
+    assert code == 409 and "no converted replay" in json.loads(body)["error"]
+    assert calls == []
+
+    gate.write_text("fail")
+    assert _post_json(server, f"{base}/replay", {})[0] == 202
+    failed = _wait_state(server, f"{base}/replay/status", "failed")
+    assert "mcap is truncated" in failed["error"] and failed["hint"]
+    assert _get(server, f"{base}/replay.rrd")[0] == 409
+    assert _get(server, f"/api/runs/{RUN_ID}/episodes/episode_404/replay/status")[0] == 404
+
+
+def test_rows_name_their_recording_folder_and_old_runs_fall_back_to_episode_yamls(run_dir: RunDir):
+    rec_dir = run_dir.path / "episodes" / "episode_007"
+    rec_dir.mkdir(parents=True)
+    (rec_dir / "episode_007.mcap").write_bytes(b"x")
+    row = {"contestant": "dwb", "stage": "s1", "episode_id": "1", "is_reference": "false"}
+    assert dashboard.recording_folder(run_dir.path, row | {"mcap_episode": "episode_007"}) == "episode_007"
+    assert dashboard.has_episode_mcap(run_dir.path, "episode_007")
+    assert not dashboard.has_episode_mcap(run_dir.path, "../episode_007")
+
+    assert dashboard.recording_folder(run_dir.path, row) == ""
+    (rec_dir / "episode_007.yaml").write_text("planner: dwb\nstage: s1\ntask_generator_episode_id: 1\nepisode_id: 7\n")
+    os.utime(rec_dir.parent, ns=(time.time_ns(), time.time_ns() + 10**9))
+    assert dashboard.recording_folder(run_dir.path, row) == "episode_007"
+
+    twin = run_dir.path / "episodes" / "episode_008"
+    twin.mkdir()
+    (twin / "episode_008.yaml").write_text("planner: dwb\nstage: s1\ntask_generator_episode_id: 1\nepisode_id: 8\n")
+    os.utime(rec_dir.parent, ns=(time.time_ns(), time.time_ns() + 2 * 10**9))
+    assert dashboard.recording_folder(run_dir.path, row) == ""
 
 
 def test_rerun_viewer_static_proxy_and_missing_sdk_409(

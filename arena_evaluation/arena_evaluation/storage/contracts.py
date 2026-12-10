@@ -61,6 +61,7 @@ _EVALUATED_EPISODE_RESULTS: Final[tuple[str, ...]] = (
     "FAILED",
     "CANCELLED",
     "FATAL",
+    "NO_TASK",
     "COLLISION",
     "UNRESOLVED",
 )
