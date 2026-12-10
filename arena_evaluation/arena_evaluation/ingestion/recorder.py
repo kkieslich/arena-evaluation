@@ -177,12 +177,14 @@ _OUTCOME_LABELS = {
     3: "FAILED",
     4: "SKIPPED",
     5: "FATAL",
+    6: "NO_TASK",
 }
 _TERMINAL_OUTCOMES = {
     EpisodeRecord.SUCCESS,
     EpisodeRecord.FAILED,
     EpisodeRecord.SKIPPED,
     EpisodeRecord.FATAL,
+    EpisodeRecord.NO_TASK,
 }
 
 _EPISODE_HISTORY_QOS = QoSProfile(

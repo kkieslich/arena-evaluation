@@ -650,6 +650,7 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         "planned": 3,
         "success": 1,
         "failed": 1,
+        "no_task": 0,
         "timeouts": 1,
         "success_rate": 0.5,
         "mean_goal_progress": 0.75,
@@ -664,6 +665,35 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
     by_ep = {row["episode_id"]: row for row in detail["recent"]}
     assert by_ep["0"]["has_mcap"] is True and by_ep["1"]["has_mcap"] is False
     assert dashboard.has_episode_mcap(run.path, "not-a-number") is False
+
+
+def _kpi_row(contestant: str, outcome_state: int, outcome_info: str) -> dict[str, str]:
+    return {"contestant": contestant, "step_key": f"{contestant}/s1", "is_reference": "False", "outcome_state": str(outcome_state), "outcome_info": outcome_info}
+
+
+def test_contestant_kpis_count_no_task_apart_from_success_failure_and_timeouts():
+    """A parked robot in a crowd-only run ends NO_TASK: it is neither a failure nor a timeout and leaves the
+    success-rate denominator, so a crowd-only contestant has no success rate at all."""
+    stage = {"name": "s1", "episodes": 4}
+    manifest = types.SimpleNamespace(
+        steps=[
+            {"key": "dwb/s1", "contestant": {"name": "dwb"}, "stage": stage, "episodes_planned": 4},
+            {"key": "crowd/s1", "contestant": {"name": "crowd"}, "stage": stage, "episodes_planned": 2},
+        ]
+    )
+    rows = [
+        _kpi_row("dwb", 2, "finished after 3.0s"),
+        _kpi_row("dwb", 3, "timeout"),
+        _kpi_row("dwb", 6, "no robot task"),
+        _kpi_row("dwb", 6, "no robot task"),
+        _kpi_row("crowd", 6, "no robot task"),
+        _kpi_row("crowd", 6, "no robot task"),
+    ]
+    kpis = {entry["contestant"]: entry for entry in dashboard.contestant_kpis(manifest, rows)}
+    dwb, crowd = kpis["dwb"], kpis["crowd"]
+    assert (dwb["episodes"], dwb["success"], dwb["failed"], dwb["no_task"], dwb["timeouts"], dwb["success_rate"]) == (4, 1, 1, 2, 1, 0.5)
+    assert (crowd["episodes"], crowd["success"], crowd["failed"], crowd["no_task"], crowd["timeouts"], crowd["success_rate"]) == (2, 0, 0, 2, 0, None)
+    assert dashboard.OUTCOMES["6"] == "no_task"
 
 
 def test_reports_serving_and_path_traversal_protection(

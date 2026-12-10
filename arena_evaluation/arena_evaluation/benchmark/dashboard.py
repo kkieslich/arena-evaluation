@@ -55,6 +55,8 @@ OUTCOMES = {
     "3": "failed",
     "4": "skipped",
     "5": "fatal",
+    # ran its full budget with no robot task to finish (a parked robot in a crowd-only run): neither success nor failure
+    "6": "no_task",
 }
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 _EP_FOLDER_RE = re.compile(r"^episode_[A-Za-z0-9._-]+$")
@@ -222,6 +224,7 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
         n_eps = len(c_rows)
         success = 0
         failed = 0
+        no_task = 0
         timeouts = 0
         goal_progress: list[float] = []
         path_lengths: list[float] = []
@@ -236,7 +239,9 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
                 success += 1
             elif outcome in ("failed", "fatal"):
                 failed += 1
-            if row.get("outcome_info", "").strip().lower() == "timeout":
+            elif outcome == "no_task":
+                no_task += 1
+            if outcome != "no_task" and row.get("outcome_info", "").strip().lower() == "timeout":
                 timeouts += 1
 
             g_start = _float_or_none(row.get("goal_dist_start"))
@@ -273,8 +278,10 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
                 "planned": planned_count,
                 "success": success,
                 "failed": failed,
+                "no_task": no_task,
                 "timeouts": timeouts,
-                "success_rate": round(success / n_eps, 4) if n_eps > 0 else None,
+                # over the episodes that had a robot task: a NO_TASK episode is neither a success nor a failure
+                "success_rate": round(success / (n_eps - no_task), 4) if n_eps > no_task else None,
                 "mean_goal_progress": round(sum(goal_progress) / len(goal_progress), 4) if goal_progress else None,
                 "mean_path_length_m": round(sum(path_lengths) / len(path_lengths), 3) if path_lengths else None,
                 "total_path_length_m": round(sum(path_lengths), 3),

@@ -15,6 +15,7 @@ NS_PER_TICK = 100_000_000
 RANKABLE_OUTCOME = 2
 FATAL_OUTCOME = 5
 SKIPPED_OUTCOME = 4
+NO_TASK_OUTCOME = 6
 
 
 def _tracks(xs: list[float], ys: list[float] | None = None) -> pl.DataFrame:
@@ -54,3 +55,9 @@ def test_a_short_track_has_no_teleport() -> None:
 def test_an_undeclared_reason_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown invalid_episode reason"):
         invalid_episode("not_declared")
+
+
+def test_a_no_task_episode_stays_rankable() -> None:
+    """NO_TASK ran its full budget as asked (a parked robot in a crowd-only run): its measures stand, as a FAILED
+    timeout's did before the runtime told the two apart; only its success is NULL."""
+    assert episode_validity(robot_tracks=_tracks([0.0, 0.0]), outcome_state=NO_TASK_OUTCOME, integrity=()) == (True, None)

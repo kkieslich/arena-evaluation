@@ -71,7 +71,17 @@ _OUTCOME_LABELS = {
     EpisodeRecord.FAILED: "FAILED",
     EpisodeRecord.SKIPPED: "SKIPPED",
     EpisodeRecord.FATAL: "FATAL",
+    EpisodeRecord.NO_TASK: "NO_TASK",
 }
+# The outcomes that end an episode, its recording stopped on any of them. NO_TASK: the episode ran its full budget with
+# no robot task to finish (a parked robot in a crowd-only run), neither a success nor a failure.
+_TERMINAL_OUTCOMES = (
+    EpisodeRecord.SUCCESS,
+    EpisodeRecord.FAILED,
+    EpisodeRecord.SKIPPED,
+    EpisodeRecord.FATAL,
+    EpisodeRecord.NO_TASK,
+)
 _LATCHED = QoSProfile(
     depth=1,
     reliability=QoSReliabilityPolicy.RELIABLE,

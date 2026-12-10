@@ -47,6 +47,7 @@ from .runner_plan import (
     _OUTCOME_LABELS,
     _SIM_STALL_S,
     _SYSTEMIC,
+    _TERMINAL_OUTCOMES,
     ARENA_NODE_FQN,
     STATE_TOPIC,
     _all_steps_grid,
@@ -1065,7 +1066,8 @@ class _RunnerExecMixin(_RunnerExecHost):
                 fraction = closed_fraction(rec.goal_dist_start, rec.goal_dist_min)
                 if rec.goal_dist_start > 0.0:
                     worst_progress = fraction if worst_progress is None else min(worst_progress, fraction)
-                if self._efficacy is not None and rec.outcome_state != EpisodeRecord.SUCCESS and fraction < self._efficacy:
+                # an episode with no robot task (NO_TASK) has no goal to close: it neither fails nor drives weakly
+                if self._efficacy is not None and rec.outcome_state not in (EpisodeRecord.SUCCESS, EpisodeRecord.NO_TASK) and fraction < self._efficacy:
                     episodes_weak += 1
                 _log.info(
                     episode_line(
@@ -1075,12 +1077,7 @@ class _RunnerExecMixin(_RunnerExecHost):
                         ep_ended_wall - ep_started_wall,
                     )
                 )
-                if rec.outcome_state in (
-                    EpisodeRecord.SUCCESS,
-                    EpisodeRecord.FAILED,
-                    EpisodeRecord.SKIPPED,
-                    EpisodeRecord.FATAL,
-                ):
+                if rec.outcome_state in _TERMINAL_OUTCOMES:
                     await self._stop_recording(env_id, episode_id, rec)
                 ep_lockstep = _fold_window()
                 self._append_progress(

@@ -74,6 +74,16 @@ def test_a_kind_the_stream_never_recorded_is_null():
     assert results["collision_amount_pedestrian"] is None
 
 
+def test_a_no_task_episode_has_no_success_to_judge():
+    """A parked robot in a crowd-only run ran its budget with nothing to finish: its success is NULL, not a failure."""
+    from arena_evaluation.storage.registry import NullReason
+
+    results = CollisionMetricsCalculator(PARAMS).calculate(_episode(_events([0, 0]), outcome_state=6, outcome_info="no robot task"), {})
+    assert results["collision_amount"] == 0
+    assert results["success"] is None
+    assert results[f"success{NULL_REASON_SUFFIX}"] == NullReason.NOT_APPLICABLE.value
+
+
 def test_a_missing_collision_count_leaves_success_null_without_samples():
     results = CollisionMetricsCalculator(PARAMS).calculate(_episode(None, outcome_state=2), {})
     assert results["collision_amount"] is None

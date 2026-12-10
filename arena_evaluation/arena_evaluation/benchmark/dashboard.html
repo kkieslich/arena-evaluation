@@ -528,7 +528,7 @@ function ask({title, html = "", ok = "OK", tip = "", danger = false, wide = fals
   });
 }
 $("ui-cancel").addEventListener("click", () => $("ui-dlg").close("cancel"));
-const OUTCOMES = {"0": "queued", "1": "running", "2": "success", "3": "failed", "4": "skipped", "5": "fatal"};
+const OUTCOMES = {"0": "queued", "1": "running", "2": "success", "3": "failed", "4": "skipped", "5": "fatal", "6": "no_task"};
 function clickRows(container, open) {
   container.addEventListener("click", (ev) => {
     if (ev.target.closest("a, button, select, input, label")) return;
@@ -1585,7 +1585,7 @@ function runPage(runId) {
     const totalEps = kpis.reduce((a, k) => a + (k.episodes || 0), 0);
     $("kpis-note").textContent = totalEps ? `${totalEps} regular episode${totalEps === 1 ? "" : "s"}` : "waiting for first completed episode";
     const rows = kpis.map((k) => {
-      const sr = k.success_rate != null ? `${(k.success_rate * 100).toFixed(1)}%` : "-";
+      const sr = k.success_rate != null ? `${(k.success_rate * 100).toFixed(1)}%` : k.no_task ? "n/a · no task" : "-";
       const srTone = k.success_rate == null ? "pending" : k.success_rate >= 0.75 ? "ok" : k.success_rate >= 0.4 ? "partial" : "failed";
       const gp = k.mean_goal_progress != null ? `${(k.mean_goal_progress * 100).toFixed(1)}%` : "-";
       const dist = k.mean_path_length_m != null ? `<span title="Total: ${k.total_path_length_m.toFixed(1)} m">${k.mean_path_length_m.toFixed(1)}</span>` : "-";
@@ -1598,7 +1598,7 @@ function runPage(runId) {
       return {cells: [
         `<b>${esc(k.contestant)}</b>`,
         {cls: "tone-ok", h: `<span class="mini" style="width:54px"><span style="width:${pct(k.episodes, k.planned)}%"></span></span>${k.episodes}<span class="faint">/${k.planned}</span>`},
-        k.episodes > 0 ? `${pill(srTone, sr)} <span class="faint">${k.success}/${k.episodes}</span>` : `<span class="faint">-</span>`,
+        k.episodes > 0 ? `${pill(srTone, sr)}${k.episodes > (k.no_task || 0) ? ` <span class="faint">${k.success}/${k.episodes - (k.no_task || 0)}</span>` : ""}` : `<span class="faint">-</span>`,
         {cls: `num ${k.timeouts ? "bad" : "faint"}`, h: String(k.timeouts || 0)},
         {cls: "num", h: gp},
         {cls: "num", h: dist},
@@ -1714,7 +1714,7 @@ function runPage(runId) {
 
   async function renderRecent() {
     const d = state.detail; if (!d) return;
-    const tone = (o) => (o === "success" ? "ok" : o === "skipped" ? "skipped" : ["running", "queued"].includes(o) ? "running" : "failed");
+    const tone = (o) => (o === "success" ? "ok" : ["skipped", "no_task"].includes(o) ? "skipped" : ["running", "queued"].includes(o) ? "running" : "failed");
     let rows = d.recent, note = "";
     const step = state.step, outcome = state.outcome;
     if (step || outcome) {

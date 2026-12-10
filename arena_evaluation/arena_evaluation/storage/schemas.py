@@ -32,7 +32,7 @@ class RunMetadata(BaseModel):
     agent_name: str = ""
     task_generator_episode_id: int | None = None
     # Terminal outcome written by the runner's stop_episode service call
-    # (QUEUED=0, RUNNING=1, SUCCESS=2, FAILED=3, SKIPPED=4, FATAL=5).
+    # (QUEUED=0, RUNNING=1, SUCCESS=2, FAILED=3, SKIPPED=4, FATAL=5, NO_TASK=6).
     outcome_state: int | None = None
     outcome_info: str = ""
     integrity: list[str] = Field(default_factory=list)
