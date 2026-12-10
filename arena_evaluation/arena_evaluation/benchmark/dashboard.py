@@ -25,7 +25,7 @@ import urllib.request
 from arena_evaluation.storage.config_layout import find_rendered_reports, run_reports_root
 from arena_evaluation.storage.star_schema import has_star_schema
 
-from .rerun_proxy import ControlError
+from .rerun_proxy import ControlError, resolve_episode_recording
 
 if typing.TYPE_CHECKING:
     from .dashboard_runtime import RuntimeBridge
@@ -54,6 +54,7 @@ OUTCOMES = {
     "5": "fatal",
 }
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+_EP_FOLDER_RE = re.compile(r"^episode_[A-Za-z0-9._-]+$")
 _LIVE_PREFIX_RE = re.compile(r"^/api/rerun/live/[^/]+/[^/]+")
 _WILDCARD_HOSTS = ("", "0.0.0.0", "::")
 _PAGE = pathlib.Path(__file__).with_name("dashboard.html")
@@ -131,16 +132,47 @@ def rendered_report_paths(path: pathlib.Path) -> list[str]:
     return [report.relative_to(reports_dir).as_posix() for report in find_rendered_reports(path)]
 
 
-def has_episode_mcap(path: pathlib.Path, episode_id: object) -> bool:
-    """True when `<run_dir>/episodes/episode_NNN/episode_NNN.mcap` exists."""
+def has_episode_mcap(path: pathlib.Path, mcap_episode: object) -> bool:
+    """True when `<run_dir>/episodes/<mcap_episode>/<mcap_episode>.mcap` exists for a resolved `episode_*` folder."""
+    if not isinstance(mcap_episode, str) or not _EP_FOLDER_RE.match(mcap_episode):
+        return False
+    episodes_root = (path / "episodes").resolve()
+    candidate = (episodes_root / mcap_episode / f"{mcap_episode}.mcap").resolve()
+    return candidate.is_relative_to(episodes_root) and candidate.is_file()
+
+
+def _row_mcap_info(path: pathlib.Path, row: typing.Mapping[str, str]) -> tuple[str | None, bool]:
+    step_contestant, _, step_rest = row.get("step_key", "").partition("/")
+    step_stage, _, _ = step_rest.partition("@")
+    mcap_episode = resolve_episode_recording(
+        path,
+        contestant=row.get("contestant") or step_contestant,
+        stage=row.get("stage") or step_stage,
+        task_episode_id=row.get("episode_id"),
+        env_id=row.get("env_id"),
+        is_reference=row.get("is_reference", ""),
+        reference_type=row.get("reference_type", ""),
+    )
+    return mcap_episode, has_episode_mcap(path, mcap_episode)
+
+
+def _is_stationary_no_task(modes_raw: object) -> bool:
+    if not isinstance(modes_raw, str) or not modes_raw.strip():
+        return False
     try:
-        num = int(str(episode_id))
+        parsed = json.loads(modes_raw)
     except (TypeError, ValueError):
         return False
-    if num < 0:
+    if not isinstance(parsed, dict):
         return False
-    name = f"episode_{num:03d}"
-    return (path / "episodes" / name / f"{name}.mcap").is_file()
+    robots = parsed.get("robots")
+    if isinstance(robots, str):
+        return robots.strip().lower() == "stationary"
+    if isinstance(robots, list):
+        return bool(robots) and all(isinstance(item, str) and item.strip().lower() == "stationary" for item in robots)
+    if isinstance(robots, dict):
+        return bool(robots) and all(isinstance(item, str) and item.strip().lower() == "stationary" for item in robots.values())
+    return False
 
 
 def _float_or_none(raw: object) -> float | None:
@@ -186,6 +218,7 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
         success = 0
         failed = 0
         timeouts = 0
+        no_task = 0
         goal_progress: list[float] = []
         path_lengths: list[float] = []
         runtimes: list[float] = []
@@ -194,13 +227,16 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
         compromised = 0
 
         for row in c_rows:
-            outcome = OUTCOMES.get(row.get("outcome_state", ""), row.get("outcome_state", ""))
-            if outcome == "success":
-                success += 1
-            elif outcome in ("failed", "fatal"):
-                failed += 1
-            if row.get("outcome_info", "").strip().lower() == "timeout":
-                timeouts += 1
+            if _is_stationary_no_task(row.get("modes")):
+                no_task += 1
+            else:
+                outcome = OUTCOMES.get(row.get("outcome_state", ""), row.get("outcome_state", ""))
+                if outcome == "success":
+                    success += 1
+                elif outcome in ("failed", "fatal"):
+                    failed += 1
+                if row.get("outcome_info", "").strip().lower() == "timeout":
+                    timeouts += 1
 
             g_start = _float_or_none(row.get("goal_dist_start"))
             g_min = _float_or_none(row.get("goal_dist_min"))
@@ -229,6 +265,7 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
                     if json.loads(raw_integrity):
                         compromised += 1
 
+        task_eps = n_eps - no_task
         kpis.append(
             {
                 "contestant": name,
@@ -237,7 +274,8 @@ def contestant_kpis(manifest: Manifest, rows: list[dict[str, str]]) -> list[dict
                 "success": success,
                 "failed": failed,
                 "timeouts": timeouts,
-                "success_rate": round(success / n_eps, 4) if n_eps > 0 else None,
+                "no_task": no_task,
+                "success_rate": round(success / task_eps, 4) if task_eps > 0 else None,
                 "mean_goal_progress": round(sum(goal_progress) / len(goal_progress), 4) if goal_progress else None,
                 "mean_path_length_m": round(sum(path_lengths) / len(path_lengths), 3) if path_lengths else None,
                 "total_path_length_m": round(sum(path_lengths), 3),
@@ -393,9 +431,11 @@ def run_detail(path: pathlib.Path, now: float | None = None) -> dict[str, typing
                 "goal_dist_start": row.get("goal_dist_start", ""),
                 "goal_dist_min": row.get("goal_dist_min", ""),
                 "path_length": row.get("path_length", ""),
-                "has_mcap": has_episode_mcap(path, row.get("episode_id")),
+                "mcap_episode": mcap_ep,
+                "has_mcap": has_mcap,
             }
             for row in rows[-RECENT_ROWS:][::-1]
+            for mcap_ep, has_mcap in (_row_mcap_info(path, row),)
         ],
     }
 
@@ -759,7 +799,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if "step" in query:
                 rows = [row for row in rows if row["step_key"] == query["step"][0]]
             last = _int(query, "last", 200)
-            sliced = [row | {"has_mcap": has_episode_mcap(path, row.get("episode_id"))} for row in rows[-last:]]
+            sliced = [row | {"mcap_episode": mcap_ep, "has_mcap": has_mcap} for row in rows[-last:] for mcap_ep, has_mcap in (_row_mcap_info(path, row),)]
             self._json({"n_rows": len(rows), "rows": sliced}, head_only=head_only)
         elif rest == ["log"]:
             self._json({"logs": log_tail(path, _int(query, "tail", 200))}, head_only=head_only)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import html
 import http.server
 import importlib
@@ -23,6 +24,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import yaml
+
 
 class ControlError(Exception):
     """A runtime or dashboard control request answered with an HTTP error status, a message and an optional next step."""
@@ -41,12 +44,33 @@ RERUN_GRPC_SERVICE = "rerun.sdk_comms.v1alpha1.MessageProxyService"
 LIVE_VIEWER_COOKIE = "arena_rerun_live"
 _NS_RE = re.compile(r"^/[A-Za-z0-9_/]+$")
 _EP_DIR_RE = re.compile(r"^episode_[A-Za-z0-9._-]+$")
+_ENV_NS_ID_RE = re.compile(r"(?:^|/)env_(\d+)(?:/|$)")
 _FONT_LINK_RE = re.compile(r"<link\b[^>]*fonts\.g(?:oogleapis|static)\.com[^>]*>", re.IGNORECASE)
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _VIEWER_FORWARD_HEADERS = ("Content-Type", "Content-Encoding", "Rerun-Final-Length", "ETag", "Cache-Control")
 
 _VIEWER_LOCK = threading.Lock()
 _VIEWER_PORT: int | None = None
+_EPISODE_INDEX_LOCK = threading.Lock()
+_EPISODE_INDEX_CACHE: dict[
+    pathlib.Path,
+    tuple[
+        tuple[int, tuple[tuple[str, int, int], ...]],
+        dict[tuple[str, str, int, bool, str | None], tuple[_EpisodeMetaEntry, ...]],
+    ],
+] = {}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _EpisodeMetaEntry:
+    folder: str
+    planner: str
+    stage: str
+    task_episode_id: int
+    env_id: int | None
+    is_reference: bool
+    reference_type: str | None
+
 
 _EXTRA_MIMES: dict[str, str] = {
     ".wasm": "application/wasm",
@@ -278,13 +302,140 @@ def proxy_viewer_asset(
         raise ControlError(502, f"Rerun viewer server did not answer: {exc}") from exc
 
 
+def _parse_int_or_none(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped and (stripped.isdigit() or (stripped.startswith("-") and stripped[1:].isdigit())):
+            return int(stripped)
+    return None
+
+
+def _parse_bool_flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return False
+
+
+def _extract_yaml_env_id(meta: typing.Mapping[str, object]) -> int | None:
+    direct = _parse_int_or_none(meta.get("env_id"))
+    if direct is not None and direct >= 0:
+        return direct
+    ns_root = meta.get("env_ns_root")
+    if isinstance(ns_root, str) and (match := _ENV_NS_ID_RE.search(ns_root)):
+        return int(match.group(1))
+    return None
+
+
+def _episode_recording_index(
+    run_dir: pathlib.Path,
+) -> dict[tuple[str, str, int, bool, str | None], tuple[_EpisodeMetaEntry, ...]]:
+    episodes_dir = run_dir / "episodes"
+    try:
+        dir_mtime = episodes_dir.stat().st_mtime_ns
+        yaml_files: list[tuple[str, pathlib.Path, int, int]] = []
+        with os.scandir(episodes_dir) as it:
+            for entry in it:
+                if not entry.is_dir(follow_symlinks=False) or not _EP_DIR_RE.match(entry.name):
+                    continue
+                yaml_path = pathlib.Path(entry.path) / f"{entry.name}.yaml"
+                with contextlib.suppress(OSError):
+                    yst = yaml_path.stat()
+                    yaml_files.append((entry.name, yaml_path, yst.st_mtime_ns, yst.st_size))
+    except OSError:
+        return {}
+
+    yaml_files.sort(key=lambda item: item[0])
+    stamp = (
+        dir_mtime,
+        tuple((name, mtime, size) for name, _, mtime, size in yaml_files),
+    )
+    cache_key = episodes_dir.resolve()
+    with _EPISODE_INDEX_LOCK:
+        cached = _EPISODE_INDEX_CACHE.get(cache_key)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+
+    buckets: dict[tuple[str, str, int, bool, str | None], list[_EpisodeMetaEntry]] = {}
+    for folder, yaml_path, _, _ in yaml_files:
+        try:
+            loaded = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(loaded, dict):
+            continue
+        planner = str(loaded.get("planner") or "").strip()
+        stage = str(loaded.get("stage") or "").strip()
+        task_ep = _parse_int_or_none(loaded.get("task_generator_episode_id"))
+        if not planner or not stage or task_ep is None:
+            continue
+        is_ref = _parse_bool_flag(loaded.get("is_reference", False))
+        ref_type = (str(loaded.get("reference_type") or "").strip() or None) if is_ref else None
+        meta_entry = _EpisodeMetaEntry(
+            folder=folder,
+            planner=planner,
+            stage=stage,
+            task_episode_id=task_ep,
+            env_id=_extract_yaml_env_id(loaded),
+            is_reference=is_ref,
+            reference_type=ref_type,
+        )
+        key = (planner, stage, task_ep, is_ref, ref_type)
+        buckets.setdefault(key, []).append(meta_entry)
+
+    frozen = {key: tuple(items) for key, items in buckets.items()}
+    with _EPISODE_INDEX_LOCK:
+        _EPISODE_INDEX_CACHE[cache_key] = (stamp, frozen)
+    return frozen
+
+
+def resolve_episode_recording(
+    run_dir: pathlib.Path,
+    *,
+    contestant: object,
+    stage: object,
+    task_episode_id: object,
+    env_id: object = None,
+    is_reference: object = False,
+    reference_type: object = None,
+) -> str | None:
+    """Resolve an `episode_NNN` recording directory from its `episode_NNN.yaml` metadata, or `None` if missing/ambiguous."""
+    planner_key = str(contestant or "").strip()
+    stage_key = str(stage or "").strip()
+    task_ep = _parse_int_or_none(task_episode_id)
+    if not planner_key or not stage_key or task_ep is None:
+        return None
+
+    req_env: int | None = None
+    if env_id is not None and str(env_id).strip() != "":
+        parsed_env = _parse_int_or_none(env_id)
+        if parsed_env is None or parsed_env < 0:
+            return None
+        req_env = parsed_env
+
+    is_ref = _parse_bool_flag(is_reference)
+    ref_type = (str(reference_type or "").strip() or None) if is_ref else None
+    candidates = list(_episode_recording_index(run_dir).get((planner_key, stage_key, task_ep, is_ref, ref_type), ()))
+    if not candidates:
+        return None
+    if any(item.env_id is None for item in candidates):
+        return candidates[0].folder if len(candidates) == 1 else None
+    if req_env is not None:
+        candidates = [item for item in candidates if item.env_id == req_env]
+    return candidates[0].folder if len(candidates) == 1 else None
+
+
 def resolve_episode_dir(run_dir: pathlib.Path, episode_token: str) -> pathlib.Path:
+    """Resolve an `episode_NNN` folder token (or legacy 0-based numeric folder index) under `<run_dir>/episodes`."""
     episodes_root = (run_dir / "episodes").resolve()
-    if episode_token.isdigit():
+    if _EP_DIR_RE.match(episode_token):
+        names = (episode_token,)
+    elif episode_token.isdigit():
         num = int(episode_token)
         names = (f"episode_{num:03d}", f"episode_{num}")
-    elif _EP_DIR_RE.match(episode_token):
-        names = (episode_token,)
     else:
         raise ControlError(404, f"invalid episode id {episode_token!r}")
     for name in names:
@@ -324,7 +475,7 @@ def convert_episode_rrd(episode_dir: pathlib.Path) -> pathlib.Path:
         last_error = "mcap_to_rrd unavailable"
         for argv in commands:
             try:
-                proc = subprocess.run(argv, capture_output=True, text=True, check=True, timeout=180)
+                proc = subprocess.run(argv, capture_output=True, text=True, check=True, timeout=300)
             except FileNotFoundError as exc:
                 last_error = str(exc)
                 continue
@@ -333,7 +484,7 @@ def convert_episode_rrd(episode_dir: pathlib.Path) -> pathlib.Path:
                 last_error = detail.splitlines()[-1] if detail else f"exit code {exc.returncode}"
                 continue
             except subprocess.TimeoutExpired:
-                raise ControlError(504, f"converting {episode_dir.name} to .rrd timed out after 180s") from None
+                raise ControlError(504, f"converting {episode_dir.name} to .rrd timed out after 300s") from None
             lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
             if lines:
                 cand = pathlib.Path(lines[-1])

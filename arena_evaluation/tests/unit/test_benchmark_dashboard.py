@@ -20,6 +20,7 @@ import urllib.request
 from collections.abc import Iterator
 
 import pytest
+import yaml
 from arena_runtime.env.task_layer import encode_modes
 
 from arena_evaluation.benchmark import dashboard, runner
@@ -568,6 +569,19 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
     ep0_dir = run.path / "episodes" / "episode_000"
     ep0_dir.mkdir(parents=True)
     (ep0_dir / "episode_000.mcap").write_bytes(b"MCAP0")
+    (ep0_dir / "episode_000.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "episode_id": 0,
+                "task_generator_episode_id": 1,
+                "planner": "dwb",
+                "stage": "s1",
+                "env_ns_root": "/arena/env_0/arena_env_node",
+                "is_reference": False,
+            }
+        ),
+        encoding="utf-8",
+    )
 
     now = datetime.datetime.now(tz=datetime.UTC)
     rec_ok = types.SimpleNamespace(
@@ -604,7 +618,7 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         contestant="dwb",
         stage="s1",
         env_id=0,
-        episode_id=0,
+        episode_id=1,
         episode_record=rec_ok,
         started_at=0.0,
         ended_at=5.0,
@@ -617,7 +631,7 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         contestant="dwb",
         stage="s1",
         env_id=0,
-        episode_id=1,
+        episode_id=2,
         episode_record=rec_timeout,
         started_at=5.0,
         ended_at=15.0,
@@ -630,7 +644,7 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         contestant="dwb",
         stage="s1",
         env_id=0,
-        episode_id=2,
+        episode_id=1,
         episode_record=rec_ok,
         started_at=15.0,
         ended_at=18.0,
@@ -650,6 +664,7 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         "success": 1,
         "failed": 1,
         "timeouts": 1,
+        "no_task": 0,
         "success_rate": 0.5,
         "mean_goal_progress": 0.75,
         "mean_path_length_m": 9.0,
@@ -660,8 +675,15 @@ def test_live_contestant_kpis_mcap_detection_and_reference_separation(
         "compromised": 1,
     }
     assert kpis["mppi"]["episodes"] == 0 and kpis["mppi"]["planned"] == 3 and kpis["mppi"]["success_rate"] is None
-    by_ep = {row["episode_id"]: row for row in detail["recent"]}
-    assert by_ep["0"]["has_mcap"] is True and by_ep["1"]["has_mcap"] is False
+    by_step_ep = {(row["step_key"], row["episode_id"]): row for row in detail["recent"]}
+    assert by_step_ep[("dwb/s1", "1")]["mcap_episode"] == "episode_000"
+    assert by_step_ep[("dwb/s1", "1")]["has_mcap"] is True
+    assert by_step_ep[("dwb/s1", "2")]["mcap_episode"] is None
+    assert by_step_ep[("dwb/s1", "2")]["has_mcap"] is False
+    assert by_step_ep[("dwb/s1@unobstructed_robot", "1")]["mcap_episode"] is None
+    assert by_step_ep[("dwb/s1@unobstructed_robot", "1")]["has_mcap"] is False
+    assert dashboard.has_episode_mcap(run.path, "episode_000") is True
+    assert dashboard.has_episode_mcap(run.path, "0") is False
     assert dashboard.has_episode_mcap(run.path, "not-a-number") is False
 
 
@@ -721,13 +743,16 @@ def test_episode_replay_conversion_and_byte_range_streaming(
     monkeypatch.setitem(sys.modules, "rerun_utils", types.ModuleType("rerun_utils"))
     monkeypatch.setitem(sys.modules, "rerun_utils.mcap_replay", fake_mod)
 
-    post_code, post_res = _post_json(server, f"/api/runs/{RUN_ID}/episodes/0/replay", {})
+    post_code, post_res = _post_json(server, f"/api/runs/{RUN_ID}/episodes/episode_000/replay", {})
     assert post_code == 200
-    assert post_res["rrd_path"] == f"/api/runs/{RUN_ID}/episodes/0/replay.rrd"
+    assert post_res["rrd_path"] == f"/api/runs/{RUN_ID}/episodes/episode_000/replay.rrd"
     assert post_res["viewer_path"] == "/api/rerun/viewer/"
     assert calls == [ep_dir.resolve()]
 
-    base_url = f"http://127.0.0.1:{server.server_address[1]}/api/runs/{RUN_ID}/episodes/0/replay.rrd"
+    legacy_code, legacy_res = _post_json(server, f"/api/runs/{RUN_ID}/episodes/0/replay", {})
+    assert legacy_code == 200 and legacy_res["rrd_path"] == f"/api/runs/{RUN_ID}/episodes/0/replay.rrd"
+
+    base_url = f"http://127.0.0.1:{server.server_address[1]}/api/runs/{RUN_ID}/episodes/episode_000/replay.rrd"
     with urllib.request.urlopen(base_url, timeout=5) as resp:
         assert resp.status == 200
         assert resp.headers.get("Content-Type") == "application/octet-stream"
@@ -1008,3 +1033,369 @@ def test_live_view_start_stop_and_ssrf_safe_grpc_web_streaming_relay(
         assert after_stop_code == 404
     finally:
         listener.close()
+
+
+def test_episode_mcap_resolution_multi_episode_offset_multienv_and_ambiguity(
+    tmp_path: pathlib.Path,
+):
+    from arena_evaluation.benchmark import rerun_proxy
+
+    stage_s1 = {
+        "name": "s1",
+        "map": "map_empty",
+        "episodes": 2,
+        "robot": "jackal",
+        "timeout": 60,
+    }
+    stage_s2 = {
+        "name": "s2",
+        "map": "map_empty",
+        "episodes": 2,
+        "robot": "jackal",
+        "timeout": 60,
+    }
+    stage_off = {
+        "name": "s_off",
+        "map": "map_empty",
+        "episodes": 1,
+        "robot": "jackal",
+        "timeout": 60,
+    }
+    stage_amb = {
+        "name": "s_amb",
+        "map": "map_empty",
+        "episodes": 1,
+        "robot": "jackal",
+        "timeout": 60,
+    }
+    manifest = Manifest(
+        run_id="ep-res-run",
+        created_at=datetime.datetime.now(tz=datetime.UTC).isoformat(),
+        arena_git_sha=None,
+        arena_git_dirty=False,
+        cli_args=[],
+        config_hash="ep-res-hash",
+        suite_name="suite",
+        contest_name="contest",
+        suite={"stages": [stage_s1, stage_s2, stage_off, stage_amb]},
+        contest=[{"name": "dwb"}, {"name": "mppi"}, {"name": "teb"}],
+        simulator="flatsim",
+        env_n=2,
+        headless=True,
+        scale_episodes=1.0,
+        launch_args={},
+        steps=[
+            {
+                "key": "dwb/s1",
+                "contestant": {"name": "dwb"},
+                "stage": stage_s1,
+                "episodes_planned": 2,
+                "is_reference": False,
+            },
+            {
+                "key": "mppi/s2",
+                "contestant": {"name": "mppi"},
+                "stage": stage_s2,
+                "episodes_planned": 2,
+                "is_reference": False,
+            },
+            {
+                "key": "mppi/s_off",
+                "contestant": {"name": "mppi"},
+                "stage": stage_off,
+                "episodes_planned": 1,
+                "is_reference": False,
+            },
+            {
+                "key": "teb/s_amb",
+                "contestant": {"name": "teb"},
+                "stage": stage_amb,
+                "episodes_planned": 1,
+                "is_reference": False,
+            },
+        ],
+    )
+    run = RunDir.create(tmp_path, "ep-res-run", manifest)
+
+    def _write_ep(folder: str, meta: dict[str, object], *, with_mcap: bool = True) -> None:
+        ep_dir = run.path / "episodes" / folder
+        ep_dir.mkdir(parents=True, exist_ok=True)
+        (ep_dir / f"{folder}.yaml").write_text(yaml.safe_dump(meta), encoding="utf-8")
+        if with_mcap:
+            (ep_dir / f"{folder}.mcap").write_bytes(b"MCAP0")
+
+    _write_ep(
+        "episode_000",
+        {
+            "episode_id": 0,
+            "task_generator_episode_id": 1,
+            "planner": "dwb",
+            "stage": "s1",
+            "env_ns_root": "/arena/env_0/arena_env_node",
+        },
+    )
+    _write_ep(
+        "episode_001",
+        {
+            "episode_id": 1,
+            "task_generator_episode_id": 2,
+            "planner": "dwb",
+            "stage": "s1",
+            "env_ns_root": "/arena/env_0/arena_env_node",
+        },
+    )
+    _write_ep(
+        "episode_015",
+        {
+            "episode_id": 15,
+            "task_generator_episode_id": 1,
+            "planner": "mppi",
+            "stage": "s2",
+            "env_ns_root": "/arena/env_0/arena_env_node",
+        },
+    )
+    _write_ep(
+        "episode_016",
+        {
+            "episode_id": 16,
+            "task_generator_episode_id": 1,
+            "planner": "mppi",
+            "stage": "s2",
+            "env_ns_root": "/arena/env_1/arena_env_node",
+        },
+        with_mcap=False,
+    )
+    _write_ep(
+        "episode_030",
+        {
+            "episode_id": 30,
+            "task_generator_episode_id": 1,
+            "planner": "mppi",
+            "stage": "s_off",
+            "env_ns_root": "/arena/env_1/arena_env_node",
+        },
+    )
+    _write_ep(
+        "episode_020",
+        {
+            "episode_id": 20,
+            "task_generator_episode_id": 1,
+            "planner": "teb",
+            "stage": "s_amb",
+            "env_ns_root": "/arena/env_0/arena_env_node",
+        },
+    )
+    _write_ep(
+        "episode_021",
+        {
+            "episode_id": 21,
+            "task_generator_episode_id": 1,
+            "planner": "teb",
+            "stage": "s_amb",
+            "env_ns_root": "/arena/env_0/arena_env_node",
+        },
+    )
+
+    rec = types.SimpleNamespace(
+        world="map_empty",
+        seed=1,
+        modes=encode_modes({"robots": ["random"], "obstacles": ["random"], "modules": []}),
+        robots=["jackal"],
+        outcome_state=2,
+        outcome_info="goal_reached",
+        params=[],
+        goal_dist_start=5.0,
+        goal_dist_min=0.0,
+        path_length=5.2,
+        integrity=[],
+    )
+    now = datetime.datetime.now(tz=datetime.UTC)
+    for idx, (step_key, contestant, stg, env_id, ep_id) in enumerate(
+        (
+            ("dwb/s1", "dwb", "s1", 0, 1),
+            ("dwb/s1", "dwb", "s1", 0, 2),
+            ("mppi/s2", "mppi", "s2", 0, 1),
+            ("mppi/s2", "mppi", "s2", 1, 1),
+            ("mppi/s_off", "mppi", "s_off", 1, 1),
+            ("teb/s_amb", "teb", "s_amb", 0, 1),
+        )
+    ):
+        run.progress.append(
+            ts_iso=(now - datetime.timedelta(seconds=30 - idx)).isoformat(),
+            run_id="ep-res-run",
+            step_key=step_key,
+            contestant=contestant,
+            stage=stg,
+            env_id=env_id,
+            episode_id=ep_id,
+            episode_record=rec,
+            started_at=float(idx),
+            ended_at=float(idx + 1),
+        )
+    run.progress.close()
+
+    assert rerun_proxy.resolve_episode_recording(run.path, contestant="mppi", stage="s2", task_episode_id=1, env_id=None) is None
+    assert rerun_proxy.resolve_episode_recording(run.path, contestant="mppi", stage="s2", task_episode_id=1, env_id=0) == "episode_015"
+    assert rerun_proxy.resolve_episode_recording(run.path, contestant="mppi", stage="s2", task_episode_id=1, env_id=1) == "episode_016"
+    assert rerun_proxy.resolve_episode_recording(run.path, contestant="teb", stage="s_amb", task_episode_id=1, env_id=0) is None
+
+    detail = dashboard.run_detail(run.path)
+    by_row = {(r["step_key"], str(r["env_id"]), str(r["episode_id"])): r for r in detail["recent"]}
+    assert by_row[("dwb/s1", "0", "1")]["mcap_episode"] == "episode_000" and by_row[("dwb/s1", "0", "1")]["has_mcap"] is True
+    assert by_row[("dwb/s1", "0", "2")]["mcap_episode"] == "episode_001" and by_row[("dwb/s1", "0", "2")]["has_mcap"] is True
+    assert by_row[("mppi/s2", "1", "1")]["mcap_episode"] == "episode_016" and by_row[("mppi/s2", "1", "1")]["has_mcap"] is False
+    assert by_row[("mppi/s_off", "1", "1")]["mcap_episode"] == "episode_030" and by_row[("mppi/s_off", "1", "1")]["has_mcap"] is True
+    assert by_row[("teb/s_amb", "0", "1")]["mcap_episode"] is None and by_row[("teb/s_amb", "0", "1")]["has_mcap"] is False
+
+    srv = dashboard.DashboardServer(("127.0.0.1", 0), tmp_path)
+    thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    try:
+        code, body = _get(srv, "/api/runs/ep-res-run/progress?step=dwb%2Fs1")
+        assert code == 200
+        prog = json.loads(body)
+        assert [(r["episode_id"], r["mcap_episode"], r["has_mcap"]) for r in prog["rows"]] == [
+            ("1", "episode_000", True),
+            ("2", "episode_001", True),
+        ]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=2)
+
+
+def test_stationary_crowd_only_kpis_exclude_no_task_from_success_rate(
+    tmp_path: pathlib.Path,
+):
+    stage = {
+        "name": "g1_hall_a__s1",
+        "map": "hall_a",
+        "episodes": 1,
+        "robot": "jackal",
+        "timeout": 1200,
+    }
+    manifest = Manifest(
+        run_id="crowd-smoke",
+        created_at=datetime.datetime.now(tz=datetime.UTC).isoformat(),
+        arena_git_sha=None,
+        arena_git_dirty=False,
+        cli_args=[],
+        config_hash="crowd-hash",
+        suite_name="hs_v3_smoke",
+        contest_name="peds_only",
+        suite={"stages": [stage]},
+        contest=[{"name": "peds_only"}, {"name": "dwb"}],
+        simulator="gazebo",
+        env_n=1,
+        headless=True,
+        scale_episodes=1.0,
+        launch_args={},
+        steps=[
+            {
+                "key": "peds_only/g1_hall_a__s1",
+                "contestant": {"name": "peds_only"},
+                "stage": stage,
+                "episodes_planned": 1,
+                "is_reference": False,
+            },
+            {
+                "key": "dwb/g1_hall_a__s1",
+                "contestant": {"name": "dwb"},
+                "stage": stage,
+                "episodes_planned": 3,
+                "is_reference": False,
+            },
+        ],
+    )
+    run = RunDir.create(tmp_path, "crowd-smoke", manifest)
+    now = datetime.datetime.now(tz=datetime.UTC)
+
+    stationary_timeout = types.SimpleNamespace(
+        world="hall_a",
+        seed=42,
+        modes=encode_modes(
+            {
+                "modules": ["clear_forbidden_zones", "rviz_ui"],
+                "obstacles": ["scenario"],
+                "robots": ["stationary"],
+            }
+        ),
+        robots=["jackal"],
+        outcome_state=3,
+        outcome_info="timeout",
+        params=[],
+        goal_dist_start=0.0,
+        goal_dist_min=0.0,
+        path_length=0.0,
+        integrity=[],
+    )
+    nav_ok = types.SimpleNamespace(
+        world="hall_a",
+        seed=43,
+        modes=encode_modes({"modules": [], "obstacles": ["scenario"], "robots": ["scenario"]}),
+        robots=["jackal"],
+        outcome_state=2,
+        outcome_info="goal_reached",
+        params=[],
+        goal_dist_start=8.0,
+        goal_dist_min=0.0,
+        path_length=8.5,
+        integrity=[],
+    )
+    nav_timeout = types.SimpleNamespace(
+        world="hall_a",
+        seed=44,
+        modes=encode_modes({"modules": [], "obstacles": ["scenario"], "robots": ["scenario"]}),
+        robots=["jackal"],
+        outcome_state=3,
+        outcome_info="timeout",
+        params=[],
+        goal_dist_start=8.0,
+        goal_dist_min=4.0,
+        path_length=5.0,
+        integrity=[],
+    )
+
+    run.progress.append(
+        ts_iso=(now - datetime.timedelta(seconds=20)).isoformat(),
+        run_id="crowd-smoke",
+        step_key="peds_only/g1_hall_a__s1",
+        contestant="peds_only",
+        stage="g1_hall_a__s1",
+        env_id=0,
+        episode_id=1,
+        episode_record=stationary_timeout,
+        started_at=0.0,
+        ended_at=1230.0,
+    )
+    for ep_id, rec in ((1, stationary_timeout), (2, nav_ok), (3, nav_timeout)):
+        run.progress.append(
+            ts_iso=(now - datetime.timedelta(seconds=15 - ep_id)).isoformat(),
+            run_id="crowd-smoke",
+            step_key="dwb/g1_hall_a__s1",
+            contestant="dwb",
+            stage="g1_hall_a__s1",
+            env_id=0,
+            episode_id=ep_id,
+            episode_record=rec,
+            started_at=0.0,
+            ended_at=60.0,
+        )
+    run.progress.close()
+
+    detail = dashboard.run_detail(run.path)
+    kpis = {entry["contestant"]: entry for entry in detail["kpis"]}
+    assert kpis["peds_only"]["episodes"] == 1
+    assert kpis["peds_only"]["no_task"] == 1
+    assert kpis["peds_only"]["success"] == 0
+    assert kpis["peds_only"]["failed"] == 0
+    assert kpis["peds_only"]["timeouts"] == 0
+    assert kpis["peds_only"]["success_rate"] is None
+    assert kpis["peds_only"]["mean_runtime_s"] == 1230.0
+
+    assert kpis["dwb"]["episodes"] == 3
+    assert kpis["dwb"]["no_task"] == 1
+    assert kpis["dwb"]["success"] == 1
+    assert kpis["dwb"]["failed"] == 1
+    assert kpis["dwb"]["timeouts"] == 1
+    assert kpis["dwb"]["success_rate"] == 0.5
