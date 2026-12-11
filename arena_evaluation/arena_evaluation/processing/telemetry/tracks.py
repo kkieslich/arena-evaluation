@@ -129,9 +129,12 @@ class KinematicsRecorder:
             ),
         )
 
-    def finalize(self, pedestrians: frozenset[str]) -> None:
-        """Write the tracks and odometry tables, leaving out the ground truth under a pedestrian's frame namespace."""
-        tracks = {ref: _ground_truth_track(samples) for ref, samples in self._poses.items() if self._namespaces[ref] not in pedestrians}
+    def finalize(self, pedestrians: frozenset[str], fleet: frozenset[RobotRef] = frozenset()) -> None:
+        """Write the tracks and odometry tables, leaving out the ground truth under a pedestrian's frame namespace and, in an
+        environment whose fleet was recorded, of anything outside the fleet: a pedestrian that a recording without
+        arena_peds does not name."""
+        fleets = {ref.env_id for ref in fleet}
+        tracks = {ref: _ground_truth_track(samples) for ref, samples in self._poses.items() if self._namespaces[ref] not in pedestrians and (ref in fleet or ref.env_id not in fleets)}
         for ref, track in tracks.items():
             self._write_track(ref, track)
         for (table, ref), samples in self._odometry.items():

@@ -15,8 +15,9 @@ from arena_humansim_msgs.msg import AgentFrame, AgentMeta
 from rclpy.serialization import serialize_message
 
 from arena_evaluation.processing.mcap_reader import MCAPReader
-from arena_evaluation.processing.telemetry.context import FleetLogRecorder
-from arena_evaluation.processing.telemetry.messages import Envelope
+from arena_evaluation.processing.telemetry.context import FleetLogRecorder, FleetRecorder
+from arena_evaluation.processing.telemetry.messages import Envelope, RobotRef
+from arena_evaluation.processing.telemetry.tracks import KinematicsRecorder, Pose3
 from arena_evaluation.processing.telemetry.writer import TableSink
 
 _META = "/arena/env_2/arena_env_node/agent_meta"
@@ -121,3 +122,17 @@ def test_the_fleet_log_keeps_two_messages_of_one_stamp_apart(tmp_path: pathlib.P
         (2_000_000_000, "env_0", 0, "env_0/fleet", "job.0.outcome", "failed"),
         (2_000_000_000, "env_0", 1, "env_0/fleet", "t0", "2.0"),
     ]
+
+
+def test_the_ground_truth_of_a_person_no_topic_names_is_no_robot_track(tmp_path: pathlib.Path) -> None:
+    # a recording without arena_peds: the person a source released has a frame and no name anywhere
+    sink = TableSink(tmp_path / "out")
+    kinematics, fleet = KinematicsRecorder(sink), FleetRecorder(sink)
+    fleet.record(0, "env_2", [SimpleNamespace(descriptor=SimpleNamespace(name="jackal", model="jackal", ns="", frame="", base_frame="base_link"), params=[])])
+    for robot in ("jackal", "flow_35"):
+        frame = SimpleNamespace(child_frame_id=f"env_2/{robot}/base_link")
+        for t_ns in (0, 100_000_000):
+            kinematics.record_ground_truth(Envelope(t_ns=t_ns, ref=RobotRef(env_id="env_2", robot_id=f"env_2_{robot}"), schema=None, body=frame), Pose3(1.0, 2.0, 0.0, 0.0))
+    kinematics.finalize(frozenset(), fleet.robots())
+    sink.close()
+    assert pl.read_parquet(tmp_path / "out" / "robot_tracks.parquet")["robot_id"].unique().to_list() == ["env_2_jackal"]
