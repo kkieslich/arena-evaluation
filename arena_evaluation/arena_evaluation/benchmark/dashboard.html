@@ -1069,6 +1069,7 @@ async function editRunMetadataModal(runId, currentMeta, apiPrefix, suggestions =
 
 function createViewerPane(cockpitEl) {
   const WIDTH_KEY = "arena-viewer-width";
+  const HIDDEN_DROP_MS = 30000; // the viewer recovers from this long by itself, and a reconnect resets its camera
   const splitter = document.createElement("div");
   splitter.className = "vsplit";
   splitter.title = "Drag to resize the 3D Rerun viewer pane";
@@ -1093,13 +1094,40 @@ function createViewerPane(cockpitEl) {
 
   let stopCb = null;
   let maximized = false;
+  let live = null; // the open live view's {src, start}
+  let dropped = false;
+  let dropTimer = 0;
   const savedW = localStorage.getItem(WIDTH_KEY);
   if (savedW) cockpitEl.style.setProperty("--viewer-w", savedW);
 
   const notifyLayout = () => { fitAll(); refits.forEach((f) => f()); };
 
-  function open({mode, labelText, src, onStop}) {
+  function watch(view) {
+    clearTimeout(dropTimer);
+    dropped = false;
+    live = view;
+  }
+
+  // A hidden page draws no frames, so Rerun's viewer takes nothing in while a live stream keeps arriving, and is stuck
+  // on the backlog once shown again: drop the stream while hidden, start over on return.
+  document.addEventListener("visibilitychange", async () => {
+    clearTimeout(dropTimer);
+    if (document.hidden) {
+      if (live) dropTimer = setTimeout(() => { dropped = true; $("vp-frame").src = "about:blank"; }, HIDDEN_DROP_MS);
+      return;
+    }
+    const view = live;
+    if (!view || !dropped) return;
+    dropped = false;
+    try {
+      await view.start();
+      if (live === view) $("vp-frame").src = view.src;
+    } catch (e) { conn(`${e.message}${e.hint ? ", " + e.hint : ""}`, "bad"); }
+  });
+
+  function open({mode, labelText, src, start, onStop}) {
     stopCb = onStop || null;
+    watch(mode === "live" && start ? {src, start} : null);
     pane.hidden = false;
     cockpitEl.classList.add("split-open");
     $("vp-badge").innerHTML = mode === "live" ? pill("live", "LIVE") : pill("ok", "REPLAY");
@@ -1114,6 +1142,7 @@ function createViewerPane(cockpitEl) {
 
   function close() {
     stopCb = null;
+    watch(null);
     maximized = false;
     cockpitEl.classList.remove("split-open", "split-max");
     $("vp-max").textContent = "Maximize";
@@ -1492,12 +1521,14 @@ function runPage(runId) {
     if (triggerBtn) triggerBtn.disabled = true;
     conn(`starting live Rerun stream for env_${envId} (domain ${domId})...`, "on");
     try {
-      const res = await post(`${base}/live-view`, {env_id: Number(envId), ros_domain_id: Number(domId), ns: ns || `/env_${envId}`});
+      const start = () => post(`${base}/live-view`, {env_id: Number(envId), ros_domain_id: Number(domId), ns: ns || `/env_${envId}`});
+      const res = await start();
       const src = buildLiveViewerUrl(res.domain_id, res.env_id);
       viewer.open({
         mode: "live",
         labelText: labelText || `env_${res.env_id} (domain ${res.domain_id})`,
         src,
+        start,
         onStop: async () => {
           await post(`${base}/live-view/stop`, {env_id: res.env_id, ros_domain_id: res.domain_id});
           conn(`stopped live stream for env_${res.env_id}`, "on");
@@ -2188,17 +2219,17 @@ function runtimePage() {
     const entry = {t: new Date().toLocaleTimeString(), what: `view env ${envId}`, tone: "in_progress"};
     logEntry(entry);
     try {
-      if (!locked() && "view" in ((st.options && st.options.actions) || {})) {
-        await post(`/api/runtime/envs/${envId}/view`, {});
-      } else {
-        await post(`/api/rerun/live-view`, {env_id: envId, ros_domain_id: dom, ns});
-      }
+      const start = () => (!locked() && "view" in ((st.options && st.options.actions) || {})
+        ? post(`/api/runtime/envs/${envId}/view`, {})
+        : post(`/api/rerun/live-view`, {env_id: envId, ros_domain_id: dom, ns}));
+      await start();
       const src = buildLiveViewerUrl(dom, envId);
       const world = e && e.episode && e.episode.world ? ` • ${e.episode.world}` : "";
       viewer.open({
         mode: "live",
         labelText: `env_${envId}${world} (domain ${dom})`,
         src,
+        start,
         onStop: async () => {
           if (!locked() && "view_stop" in ((st.options && st.options.actions) || {})) {
             await post(`/api/runtime/envs/${envId}/view_stop`, {});
